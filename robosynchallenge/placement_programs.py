@@ -25,10 +25,15 @@ from .cutlery_parallel import CutleryParallelSafetyFactory
 from .handover_targets import ReachableHandover, ReachableHandoverFactory
 from .insertion_targets import (
     InsertionAlignmentFactory,
-    InsertionPlaceFactory,
     InsertionLoweringFactory,
+    InsertionPlaceFactory,
 )
 from .task_program_adapter import InvocationMotionPolicyEnv, compose_task_program
+from .tube_seating import (
+    CloseTubePusherFactory,
+    RetractTubePusherFactory,
+    SeatTubeFromRimFactory,
+)
 
 class MeasuredPlacementEnv(EmbodiedEnv):
     deployment = None
@@ -160,11 +165,17 @@ _TUBE_CLEARANCE = 0.010
 _TUBE_PLACE = InsertionPlaceFactory(
     "test_tube",
     "rack",
-    (0.01105, -0.0001, 0.115),
+    (0.01105, -0.0001, 0.067),
     ((1, 0, 0), (0, 1, 0), (0, 0, 1)),
     follow_receptacle_vertical=True,
-    above_opening=0.038,
+    above_opening=0.086,
     tilt_candidates=(0.0, -0.12, 0.12),
+)
+# Leave the tube tip clear of the 36 mm upper guide before applying
+# the insertion force at the rim. The left hand only aligns the shaft.
+_TUBE_GUIDE_ENTRY = (
+    (0.0, 0.0, _TUBE_PLACE.above_opening),
+    (0.0, 0.0, 0.070),
 )
 
 
@@ -191,7 +202,10 @@ def _tube_deployment(integration_component=None):
         additional_lowerers=(
             TubeHandoverFactory(),
             InsertionAlignmentFactory(_TUBE_PLACE, lift_height=_TUBE_CLEARANCE),
-            InsertionLoweringFactory(_TUBE_PLACE),
+            InsertionLoweringFactory(_TUBE_PLACE, _TUBE_GUIDE_ENTRY),
+            SeatTubeFromRimFactory(_TUBE_PLACE),
+            CloseTubePusherFactory(),
+            RetractTubePusherFactory(_TUBE_PLACE),
         ),
         use_scene_grasp_options=True,
         integration_component=integration_component,

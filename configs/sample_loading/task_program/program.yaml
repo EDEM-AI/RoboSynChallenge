@@ -56,8 +56,8 @@ program:
         resources:
           primary: left_loaded_manipulator
   - kind: segment
-    name: lower_test_tube
-    instruction: Lower the held test tube into the rack opening.
+    name: engage_rack_guide
+    instruction: Align the held tube just above the upper opening.
     steps:
       kind: invoke
       call:
@@ -67,8 +67,40 @@ program:
         resources:
           primary: left_loaded_manipulator
   - kind: segment
+    name: close_right_pusher
+    instruction: Close the free gripper to form the pressing surface.
+    steps:
+      kind: invoke
+      call:
+        kind: registered
+        call_id: robosyn.close_tube_pusher
+        arguments: {}
+        resources:
+          primary: right_pusher_hand
+  - kind: segment
+    name: seat_test_tube
+    instruction: Press the tube rim to seat it while the left hand guides the shaft.
+    steps:
+      kind: invoke
+      call:
+        kind: registered
+        call_id: robosyn.seat_tube_from_rim
+        arguments: {}
+        resources:
+          primary: right_manipulator
+    validators:
+    - kind: object_relative_position
+      object: test_tube
+      reference: rack
+      reference_frame: parent
+      position_offset: [0.01105, -0.0001, 0.067]
+      position_tolerance: [0.004, 0.004, 0.005]
+    - kind: object_upright
+      object: test_tube
+      maximum_tilt_degrees: 5
+  - kind: segment
     name: place_test_tube
-    instruction: Release the test tube without moving the aligned wrist.
+    instruction: Release the seated test tube.
     steps:
       kind: invoke
       call:
@@ -80,6 +112,17 @@ program:
           relation: above
         resources:
           primary: left_manipulator
+  - kind: segment
+    name: retract_tube_pusher
+    instruction: Lift the right hand away from the seated test tube.
+    steps:
+      kind: invoke
+      call:
+        kind: registered
+        call_id: robosyn.retract_tube_pusher
+        arguments: {}
+        resources:
+          primary: right_manipulator
     post:
     - kind: wait_stable
       entity: test_tube

@@ -43,7 +43,7 @@ profile:
       arm_selection: bound
       release_at_target: false
       pre_grasp_distance: 0.035
-      receive_pick_object_part: top
+      receive_pick_object_part: center
       lift_height: 0.0
       hand_interp_steps: 20
       hold_steps: 12
@@ -55,6 +55,13 @@ profile:
       kind: move_joints
     robosyn.lower_into_receptacle:
       kind: move_joints
+    robosyn.close_tube_pusher:
+      kind: move_joints
+    robosyn.seat_tube_from_rim:
+      kind: move_end_effector
+    robosyn.retract_tube_pusher:
+      kind: move_end_effector
+      preserve_cartesian_samples: true
     simulation.place_relative:
       kind: place
       lift_height: 0.0

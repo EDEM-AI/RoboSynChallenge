@@ -286,13 +286,21 @@ class InsertionAlignment(RegisteredSemanticLowerer):
 @dataclass(frozen=True)
 class InsertionLoweringFactory:
     placement: InsertionPlaceFactory
+    approach_offsets: tuple[tuple[float, float, float], ...] = ()
 
     call_id = "robosyn.lower_into_receptacle"
     revision = "1"
     target_descriptor = MoveJoints.descriptor()
 
+    def __post_init__(self):
+        if self.placement.insertion_axis is not None and self.approach_offsets:
+            raise ValueError("Rack-frame approach offsets require an upright insertion.")
+
     def create(self, *, simulation, robot, scene_registry, engine):
-        return InsertionLowering(InsertionPlace(robot, self.placement))
+        return InsertionLowering(
+            InsertionPlace(robot, self.placement),
+            self.approach_offsets,
+        )
 
 
 class InsertionLowering(RegisteredSemanticLowerer):
@@ -300,8 +308,9 @@ class InsertionLowering(RegisteredSemanticLowerer):
     target_descriptor = InsertionLoweringFactory.target_descriptor
     preserves_symbolic_state = True
 
-    def __init__(self, placement):
+    def __init__(self, placement, approach_offsets):
         self.placement = placement
+        self.approach_offsets = approach_offsets
 
     def lower(self, call, *, context, bound, option_template):
         robot = self.placement.robot
@@ -325,10 +334,12 @@ class InsertionLowering(RegisteredSemanticLowerer):
         )
         release_offset = tcp.new_tensor(placement.release_offset)
         destination = receptacle[:, :3, 3] + receptacle[:, :3, :3] @ release_offset
-        object_targets = held_object[:, None].expand(-1, 3, -1, -1).clone()
         heights = tcp.new_tensor(
             (placement.above_opening, placement.above_opening / 2, 0)
         )
+        approach_offsets = self.approach_offsets
+        waypoint_count = len(approach_offsets) or len(heights)
+        object_targets = held_object[:, None].expand(-1, waypoint_count, -1, -1).clone()
         if placement.insertion_axis is None:
             current_axis = held_object[:, :3, 2]
             rack_axis = receptacle[:, :3, 2]
@@ -338,9 +349,16 @@ class InsertionLowering(RegisteredSemanticLowerer):
             correction = axis * (angle / norm.clamp_min(1e-6))[:, None]
             rotations = axis_angle_to_rotation_matrix(correction)
             object_targets[..., :3, :3] = (rotations @ held_object[:, :3, :3])[:, None]
-            object_targets[..., :3, 3] = (
-                destination[:, None] + heights[None, :, None] * rack_axis[:, None]
-            )
+            if approach_offsets:
+                offsets = tcp.new_tensor(approach_offsets)
+                object_targets[..., :3, 3] = (
+                    destination[:, None]
+                    + offsets @ receptacle[:, :3, :3].transpose(-1, -2)
+                )
+            else:
+                object_targets[..., :3, 3] = (
+                    destination[:, None] + heights[None, :, None] * rack_axis[:, None]
+                )
             aligned = torch.ones_like(arm_joints[:, 0], dtype=torch.bool)
         else:
             # The pen may need a small tilt for wrist clearance. Translate
@@ -355,7 +373,7 @@ class InsertionLowering(RegisteredSemanticLowerer):
         wrist_targets = object_targets @ object_to_tcp[:, None]
         valid, wrist = robot.compute_batch_ik(
             pose=wrist_targets,
-            joint_seed=arm_joints[:, None].expand(-1, 3, -1),
+            joint_seed=arm_joints[:, None].expand(-1, waypoint_count, -1),
             name=control_part,
             env_ids=context.env_ids,
         )

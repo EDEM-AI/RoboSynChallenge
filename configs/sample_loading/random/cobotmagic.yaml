@@ -97,7 +97,21 @@ skill_profile:
   contract_id: cobotmagic_parallel_grippers
   profile_id: cobotmagic
   resources:
+  - resource_id: right_pusher_wrist
+    endpoints:
+    - endpoint_id: motion
+      control_part: right_arm
+      capabilities:
+      - kinematics.batch_inverse
+      - motion.cartesian_pose
+      - kinematics.forward
+  - resource_id: right_pusher_hand
+    endpoints:
+    - endpoint_id: motion
+      control_part: right_eef
+      capabilities: [motion.joint_position]
   - resource_id: right_manipulator
+    members: [right_pusher_wrist, right_pusher_hand]
     endpoints:
     - endpoint_id: motion
       control_part: right_arm
