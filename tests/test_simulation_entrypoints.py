@@ -154,7 +154,7 @@ def test_replay_rejects_missing_entities_before_state_access(
             "_ADAPTER",
             "_PROGRAM",
             "press_plunger",
-            ((50, 2.0), (50, 0.8)),
+            ((50, 1.2), (50, 0.8)),
         ),
         (
             "placement_programs",
