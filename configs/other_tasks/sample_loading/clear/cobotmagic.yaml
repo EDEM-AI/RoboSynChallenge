@@ -57,12 +57,12 @@ sensor:
   uid: cam_right_wrist
   width: 640
   height: 480
-  enable_mask: false
+  enable_mask: true
   intrinsics:
-  - 603.117004394531
-  - 602.418640136719
-  - 326.727478027344
-  - 251.933990478516
+  - 488.1665344238281
+  - 488.1665344238281
+  - 322.7323303222656
+  - 213.17434692382812
   extrinsics:
     parent: right_link6
     pos:
@@ -70,20 +70,20 @@ sensor:
     - 0.01
     - 0.03
     quat:
-    - 0.1949
-    - 0.6797
-    - -0.6797
-    - -0.1949
+    - 0.69034543
+    - -0.69034543
+    - -0.15304635
+    - 0.15304635
 - sensor_type: Camera
   uid: cam_left_wrist
   width: 640
   height: 480
-  enable_mask: false
+  enable_mask: true
   intrinsics:
-  - 603.117004394531
-  - 602.418640136719
-  - 326.727478027344
-  - 251.933990478516
+  - 488.1665344238281
+  - 488.1665344238281
+  - 322.7323303222656
+  - 213.17434692382812
   extrinsics:
     parent: left_link6
     pos:
@@ -91,10 +91,10 @@ sensor:
     - 0.01
     - 0.03
     quat:
-    - 0.1949
-    - 0.6797
-    - -0.6797
-    - -0.1949
+    - 0.69034543
+    - -0.69034543
+    - -0.15304635
+    - 0.15304635
 skill_profile:
   contract_id: cobotmagic_parallel_grippers
   profile_id: cobotmagic

@@ -73,10 +73,10 @@ sensor:
     - 0.01
     - 0.03
     quat:
-    - 0.1949
     - 0.6797
     - -0.6797
     - -0.1949
+    - 0.1949
 - sensor_type: Camera
   uid: cam_left_wrist
   width: 640
@@ -94,10 +94,10 @@ sensor:
     - 0.01
     - 0.03
     quat:
-    - 0.1949
     - 0.6797
     - -0.6797
     - -0.1949
+    - 0.1949
 - sensor_type: ContactSensor
   uid: beaker_mixer_button_contact
   rigid_uid_list:
