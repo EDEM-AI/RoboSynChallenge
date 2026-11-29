@@ -32,6 +32,91 @@ _POUR_ANGLE = -1.10
 _BOTTLE_MOUTH_HEIGHT = 0.236
 
 
+class CupPickup(RegisteredSemanticLowerer):
+    """Aim the calibrated paper-cup grasp from the left arm toward the cup."""
+
+    call_id = "robosyn.pick_cup"
+    revision = "1"
+    target_descriptor = PickUp.descriptor()
+    effect_contract_kind = SemanticEffectKind.ATTACH
+    requires_unoccupied_slots = ("primary",)
+
+    def __init__(self, robot, semantics) -> None:
+        self.robot = robot
+        self.left_base = robot.get_link_pose("left_arm_base")[:, :3].clone()
+        self.semantics = semantics
+
+    def lower(self, call, *, context, bound, option_template) -> SemanticLowering:
+        if call.arguments:
+            raise ValueError("robosyn.pick_cup expects no arguments.")
+        cup = context.scene.entities["cup"].pose
+        offset = cup[:, :2, 3] - self.left_base[context.env_ids, :2].to(cup)
+        yaw = torch.atan2(offset[:, 1], offset[:, 0])
+        # The round cup's azimuth is randomized. The official grasp uses the
+        # base-to-cup bearing and the live cup center as its reference frame.
+        # Try nearby headings in order of deviation without changing pitch.
+        yaw_offsets = cup.new_tensor((0, -8, 8, -16, 16, -24, 24)).deg2rad()
+        count = len(yaw_offsets)
+        approach_frames = cup[:, None].expand(-1, count, -1, -1).clone()
+        headings = yaw[:, None] + yaw_offsets
+        approach_frames[..., :3, :3] = axis_angle_to_rotation_matrix(
+            headings[..., None] * cup.new_tensor((0, 0, 1))
+        )
+        grasps = approach_frames @ option_template.fixed_object_to_eef.to(cup)
+        pre_grasps = grasps.clone()
+        pre_grasps[..., :3, 3] -= (
+            grasps[..., :3, 2] * option_template.pre_grasp_distance
+        )
+        lifts = grasps.clone()
+        lifts[..., 2, 3] += option_template.lift_height
+        paths = torch.stack((pre_grasps, grasps, lifts), dim=2)
+        arm = bound.binding.resources["primary"].endpoints["motion"].runtime_target
+        joints = context.robot.qpos[:, list(arm.joint_ids)]
+        reachable, _ = self.robot.compute_batch_ik(
+            pose=paths.flatten(0, 1),
+            joint_seed=joints.repeat_interleave(count, dim=0),
+            name=arm.control_part,
+            env_ids=context.env_ids.repeat_interleave(count),
+            continuous=True,
+        )
+        valid = reachable.all(dim=-1).reshape(-1, count)
+        rows = torch.arange(cup.shape[0], device=cup.device)
+        grasp = grasps[rows, valid.to(torch.int32).argmax(dim=1)]
+        return SemanticLowering(
+            goal=GraspGoal(semantics=self.semantics, grasp_xpos=grasp),
+            failed_preconditions={
+                int(context.env_ids[row]): "No reachable side grasp for the cup."
+                for row in (~valid.any(dim=1)).nonzero().flatten().tolist()
+            },
+            registered_effect=RegisteredSemanticEffect(
+                effect_kind=SemanticEffectKind.ATTACH,
+                held_objects=(
+                    RegisteredHeldObjectEffect(
+                        expectation_id="primary",
+                        relation=HeldObjectRelation.ATTACHED,
+                        object_id="cup",
+                        slot_id="primary",
+                    ),
+                ),
+            ),
+        )
+
+
+class CupPickupFactory:
+    call_id = CupPickup.call_id
+    revision = CupPickup.revision
+    target_descriptor = CupPickup.target_descriptor
+
+    def create(self, *, simulation, robot, scene_registry, engine) -> CupPickup:
+        cup = scene_registry.resolve("cup", expected_type=SceneObjectRef)
+        affordance = scene_registry.resolve_affordance(
+            cup, capability="affordance.grasp", explicit="cup_grasp"
+        )
+        return CupPickup(
+            robot, scene_registry.object_semantics(cup, affordance=affordance)
+        )
+
+
 def _pour_arc(cup):
     """Upright, midway and tilted poses that aim the bottle mouth at the cup."""
     # The approach can come from either side of the cup. Limiting yaw to
@@ -561,6 +646,7 @@ def _water_pour_deployment(*, lift_above_distractors=False):
         "water_pouring",
         (),
         additional_lowerers=(
+            CupPickupFactory(),
             BottlePickupFactory(screen_pour=True),
             BottlePourPositionFactory(
                 lift_before_transport=lift_above_distractors,

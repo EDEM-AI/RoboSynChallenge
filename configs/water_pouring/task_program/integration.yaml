@@ -21,10 +21,15 @@ scene_binding:
 profile:
   defaults: {}
   skill_options:
-    pick:
+    robosyn.pick_cup:
       kind: pick_up
-      pre_grasp_distance: 0.055
-      approach_direction: [0.35, 0.0, -1.0]
+      pre_grasp_distance: 0.05
+      # Competition main (45d9b9c) cup grasp in the left-arm-to-cup heading frame.
+      # Checked against RoboSynChallenge/cobotmagic_Sim_water_pouring.
+      fixed_object_to_eef:
+        position: [0.0, 0.0, 0.0]
+        quaternion_xyzw: [0.81235275, -0.00785508, 0.58287325, 0.01673556]
+      approach_along_grasp_axis: true
       lift_height: 0.075
       grasp_settle_steps: 12
       hand_interp_steps: 12
@@ -48,7 +53,7 @@ profile:
       kind: pour
       rotate_angle: -1.10
   effect_monitors:
-    pick:
+    robosyn.pick_cup:
       monitor_id: builtin.composite_effect
       revision: "1"
       params: {consecutive_samples: 1}
