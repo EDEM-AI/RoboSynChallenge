@@ -2,6 +2,7 @@
 
 import argparse
 import math
+from contextlib import nullcontext
 from pathlib import Path
 
 import gymnasium as gym
@@ -59,6 +60,11 @@ def verify_initial_state(env, expected, *, recorded_reset=False):
             raise ValueError(
                 f"The seeded reset disagrees with the recorded initial {key!r}."
             )
+
+    if recorded_reset:
+        refresh_task_state = getattr(env, "on_replay_state_restored", None)
+        if refresh_task_state is not None:
+            refresh_task_state(env_ids)
 
 
 def controller_actions(commands, spec):
@@ -149,10 +155,12 @@ def main():
         length = int(meta["lengths"][0])
         commands = commands[:, :length]
         if args.expansion_dataset_dir is not None:
-            result = execute_demo_episode(
-                env, segments=recorded_segments(commands, spec, episode),
-                instruction=episode["instruction"],
-            )
+            segments = recorded_segments(commands, spec, episode)
+            recorded_program = getattr(task, "recorded_task_program", nullcontext)
+            with recorded_program(length):
+                result = execute_demo_episode(
+                    env, segments=segments, instruction=episode["instruction"]
+                )
             completed = result.length
             accepted = completed == length and all(result.success)
             info = task.get_info()

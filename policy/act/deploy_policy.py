@@ -13,7 +13,13 @@ import torch
 from lerobot.configs.policies import PreTrainedConfig
 from lerobot.policies.act.modeling_act import ACTPolicy
 from policy.inference_timing import finish_inference, start_inference
-from policy.lerobot_checkpoint import load_processors, reset_model, select_action
+from policy.lerobot_checkpoint import (
+    controller_action,
+    gripper_action_encoding,
+    load_processors,
+    reset_model,
+    select_action,
+)
 
 
 def get_model(usr_args):
@@ -27,6 +33,9 @@ def get_model(usr_args):
     policy = ACTPolicy.from_pretrained(checkpoint_path, config=config)
     policy.eval()
     policy.checkpoint_processors = load_processors(policy.config, checkpoint_path, device)
+    policy.gripper_action_encoding = gripper_action_encoding(
+        checkpoint_path, usr_args.get("gripper_action_encoding")
+    )
 
     image_key_map = {
         "observation.images.cam_high": "cam_high",
@@ -103,10 +112,7 @@ def eval(env, model, obs):
                 raise ValueError(message)
             action = action[:, :env_action_dim]
 
-        action_tensor = action.detach().to(
-            device=env.unwrapped.device,
-            dtype=torch.float32,
-        )
+        action_tensor = controller_action(action, env, model.gripper_action_encoding)
         if runs_model_inference:
             finish_inference(started_at, inference_times_s, model.act_device)
         final_obs, reward, terminated, truncated, info = env.step(action_tensor)

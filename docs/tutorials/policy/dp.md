@@ -72,4 +72,6 @@ bash policy/dp/eval.sh "${task_name}" random "${checkpoint_path}" 0 \
 
 To load the published checkpoint automatically, use `bash launch/eval_policy.sh dp click_bell clear 0 --headless true`.
 
+The evaluator identifies the gripper encoding of each released checkpoint from its saved action processor. For a custom checkpoint trained with normalized `[0, 1]` gripper openings, pass `--gripper_action_encoding normalized`. Checkpoints trained on controller commands in meters use the default `meters`.
+
 The evaluation results, including videos, are saved under `eval_result/{task_name}/dp/{setting}/{train_config_name}/{model_name}/{timestamp}/`.

@@ -1,5 +1,6 @@
 """Evaluate the same physical placement predicates for experts and policies."""
 
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from embodichain.lab.evaluation import EvaluationStatus
 from embodichain.lab.gym.envs import EmbodiedEnv
 from embodichain.lab.gym.utils.registration import register_env
 from embodichain.lab.sim.atomic_skills import GraspGoal, PickUp
+from embodichain.lab.sim.sensors.contact.sensor import ContactSensorCfg
 from embodichain.lab.task_program.compiler.lowering import (
     HeldObjectRelation,
     RegisteredHeldObjectEffect,
@@ -16,6 +18,9 @@ from embodichain.lab.task_program.compiler.lowering import (
     RegisteredSemanticLowerer,
     SemanticEffectKind,
     SemanticLowering,
+)
+from embodichain.lab.task_program.integrations.simulation.policies import (
+    default_simulation_settle_presets,
 )
 from embodichain.lab.task_program.language.loader import load_task_program
 from embodichain.lab.task_program.semantics import SceneObjectRef
@@ -33,6 +38,7 @@ from .tube_seating import (
     CloseTubePusherFactory,
     RetractTubePusherFactory,
     SeatTubeFromRimFactory,
+    rack_seating,
 )
 
 class MeasuredPlacementEnv(EmbodiedEnv):
@@ -40,6 +46,7 @@ class MeasuredPlacementEnv(EmbodiedEnv):
     adapter = None
     simulation_uids = {}
     program = None
+    _recorded_replay_steps = None
 
     def __init__(self, cfg, **kwargs):
         if cfg.task_program is None:
@@ -62,6 +69,21 @@ class MeasuredPlacementEnv(EmbodiedEnv):
                 raise ValueError(f"Unsupported placement measurement field {field!r}.")
             uid = self.simulation_uids.get(entity, entity)
             self._placement_fields[field] = (self.sim.get_rigid_object(uid), kind)
+
+    @contextmanager
+    def recorded_task_program(self, steps):
+        """Use the length of a validated recording as its program boundary."""
+        self._recorded_replay_steps = steps
+        try:
+            yield
+        finally:
+            self._recorded_replay_steps = None
+
+    def _task_program_completion_mask(self):
+        # The SDK executes recorded segments without creating a planning bridge.
+        if self._recorded_replay_steps is not None:
+            return self._elapsed_steps == self._recorded_replay_steps
+        return super()._task_program_completion_mask()
 
     def is_task_success(self, **kwargs):
         values = {
@@ -274,6 +296,8 @@ class TableRearrangement(MeasuredPlacementEnv):
     task_program_adapter_factory=_TUBE_ADAPTER,
 )
 class SampleLoading(InvocationMotionPolicyEnv, MeasuredPlacementEnv):
+    seating_hold_steps = 5
+    tube_settle_policy = default_simulation_settle_presets()["rigid_object"]
     call_motion_presets = {
         (_TUBE_PROGRAM.program_id, TubeHandover.call_id): "tube_handover"
     }
@@ -289,22 +313,88 @@ class SampleLoading(InvocationMotionPolicyEnv, MeasuredPlacementEnv):
             adapter = kwargs.get("task_program_adapter_factory")
             if adapter is None or adapter is _TUBE_ADAPTER:
                 kwargs["task_program_adapter_factory"] = _SHALLOW_TUBE_ADAPTER
+        finger_names = ("left_link7", "left_link8", "right_link7", "right_link8")
+        cfg.sensor = [
+            *(cfg.sensor or []),
+            ContactSensorCfg.from_dict({
+                "sensor_type": "ContactSensor",
+                "uid": "test_tube_contact",
+                "rigid_uid_list": ["cube"],
+                "articulation_cfg_list": [{
+                    "articulation_uid": "CobotMagic",
+                    "link_name_list": list(finger_names),
+                }],
+                "max_contacts_per_env": 128,
+                "filter_need_both_actor": True,
+            }),
+        ]
         super().__init__(cfg=cfg, **kwargs)
         self._tube = self.sim.get_rigid_object("cube")
         self._rack = self.sim.get_rigid_object("rack")
+        self._tube_contact = self.sim.get_sensor("test_tube_contact")
+        self._tube_ids = self._tube_contact.get_actor_ids("cube")
+        self._finger_ids = self._tube_contact.get_actor_ids("CobotMagic", finger_names)
+        self._seated_steps = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
+        self._seating_metrics = None
 
-    def compute_task_state(self, **kwargs):
+    def reset(self, seed=None, options=None):
+        obs, info = super().reset(seed=seed, options=options)
+        rows = (options or {}).get("reset_ids", slice(None))
+        self._seated_steps[rows] = 0
+        self._seating_metrics = None
+        return obs, info
+
+    def is_task_success(self, **kwargs):
+        return (self._seated_steps >= self.seating_hold_steps) & super().is_task_success(**kwargs)
+
+    def _evaluate_final_task_acceptance(self):
+        """Apply the same seating hold to native expert recording."""
+        accepted, completion, measurement = super()._evaluate_final_task_acceptance()
+        return accepted & (self._seated_steps >= self.seating_hold_steps), completion, measurement
+
+    def _measure_seating(self):
         tube = self._tube.get_local_pose(to_matrix=True)
         rack = self._rack.get_local_pose(to_matrix=True)
+        seated, guide_offset, tip_height = rack_seating(tube, rack)
+        contacts = self._tube_contact.get_data()
+        a, b = contacts["user_ids"].unbind(dim=-1)
+        other = torch.where(a == self._tube_ids, b, a)
+        touching_tube = contacts["is_valid"] & ((a == self._tube_ids) | (b == self._tube_ids))
+        touching_fingers = (
+            touching_tube & (other[..., None] == self._finger_ids[:, None]).any(dim=-1)
+        ).any(dim=1)
+
         displacement = tube[:, :3, 3] - rack[:, :3, 3]
-        keep_running = torch.zeros(self.num_envs, device=self.device, dtype=torch.bool)
-        return (
-            keep_running,
-            keep_running,
-            {
-                "tube_rack_planar_distance_m": displacement[:, :2].norm(dim=1),
-                "tube_rack_height_difference_m": displacement[:, 2],
-                "tube_tilt_rad": tube[:, 2, 2].clamp(-1, 1).acos(),
-                "rack_tilt_rad": rack[:, 2, 2].clamp(-1, 1).acos(),
-            },
+        return {
+            "tube_rack_planar_distance_m": displacement[:, :2].norm(dim=1),
+            "tube_rack_height_difference_m": displacement[:, 2],
+            "tube_in_opening": seated,
+            "tube_guide_offset_m": guide_offset,
+            "tube_tip_rack_height_m": tip_height,
+            "tube_linear_speed_m_s": self._tube.body_data.lin_vel.norm(dim=-1),
+            "tube_angular_speed_rad_s": self._tube.body_data.ang_vel.norm(dim=-1),
+            "tube_touching_fingers": touching_fingers,
+            "tube_tilt_rad": tube[:, 2, 2].clamp(-1, 1).acos(),
+            "rack_tilt_rad": rack[:, 2, 2].clamp(-1, 1).acos(),
+        }
+
+    def _after_observation(self, frame):
+        super()._after_observation(frame)
+        self._seating_metrics = self._measure_seating()
+        metrics = self._seating_metrics
+        policy = self.tube_settle_policy
+        stable = (
+            metrics["tube_in_opening"]
+            & ~metrics["tube_touching_fingers"]
+            & (metrics["tube_linear_speed_m_s"] <= policy.linear_velocity_threshold)
+            & (metrics["tube_angular_speed_rad_s"] <= policy.angular_velocity_threshold)
+            & super().is_task_success()
         )
+        self._seated_steps = torch.where(stable, self._seated_steps + 1, 0)
+
+    def compute_task_state(self, **kwargs):
+        metrics = self._seating_metrics
+        if metrics is None:
+            metrics = self._measure_seating()
+        keep_running = torch.zeros(self.num_envs, device=self.device, dtype=torch.bool)
+        return keep_running, keep_running, {**metrics, "tube_seated_steps": self._seated_steps}

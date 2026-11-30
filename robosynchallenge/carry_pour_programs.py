@@ -606,10 +606,12 @@ class HandleBasket(InvocationMotionPolicyEnv):
 
     def reset(self, seed=None, options=None):
         obs, info = super().reset(seed=seed, options=options)
-        rows = (options or {}).get("reset_ids", slice(None))
-        self._initial_y[rows] = self._basket.get_local_pose()[rows, 1]
-        self._stable_steps[rows] = 0
+        self.on_replay_state_restored((options or {}).get("reset_ids", slice(None)))
         return obs, info
+
+    def on_replay_state_restored(self, env_ids):
+        self._initial_y[env_ids] = self._basket.get_local_pose()[env_ids, 1]
+        self._stable_steps[env_ids] = 0
 
     def compute_task_state(self, **kwargs):
         basket = self._basket.get_local_pose()

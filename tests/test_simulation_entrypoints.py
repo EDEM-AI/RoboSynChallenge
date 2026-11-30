@@ -1,9 +1,13 @@
 """CPU regressions for policy evaluation and recorded replay entry points."""
 
 import json
+from hashlib import sha256
+import subprocess
 from contextlib import nullcontext
-from types import SimpleNamespace
+from pathlib import Path
+from types import MethodType, SimpleNamespace
 
+import numpy as np
 import pytest
 import torch
 from tensordict import TensorDict
@@ -14,10 +18,11 @@ from scripts import eval_policy, replay_seeded
 
 
 class BudgetEnv:
-    def __init__(self, max_episode_steps):
+    def __init__(self, max_episode_steps, success_step):
         self.unwrapped = self
         self.cfg = SimpleNamespace(task_program=None)
         self.max_episode_steps = max_episode_steps
+        self.success_step = success_step
         self.steps = 0
 
     def reset(self, *, seed, options):
@@ -36,15 +41,18 @@ class BudgetEnv:
         return getattr(self, name)
 
     def is_task_success(self):
-        return False
+        return self.steps == self.success_step
 
     def close(self):
         pass
 
 
-@pytest.mark.parametrize("policy_limit", [None, 3])
-def test_policy_step_limit_preserves_expert_seed_eligibility(
-    monkeypatch, tmp_path, policy_limit
+@pytest.mark.parametrize(
+    "policy_limit, success_step, success",
+    [(3, 3, True), (3, 4, False), (5, 5, False), (None, 5, False)],
+)
+def test_policy_budget_and_environment_truncation(
+    monkeypatch, tmp_path, policy_limit, success_step, success
 ):
     config = {
         "policy_name": "test_policy",
@@ -93,7 +101,7 @@ def test_policy_step_limit_preserves_expert_seed_eligibility(
     )
     monkeypatch.setattr(
         eval_policy.gym, "make",
-        lambda id, cfg, max_episode_steps=5: BudgetEnv(max_episode_steps),
+        lambda id, cfg, max_episode_steps=5: BudgetEnv(max_episode_steps, success_step),
     )
     monkeypatch.setattr(eval_policy, "suppress_expert_output", nullcontext)
     monkeypatch.setattr(demo, "execute_demo_episode", run_expert)
@@ -106,6 +114,7 @@ def test_policy_step_limit_preserves_expert_seed_eligibility(
     assert result["episodes"][0]["seed"] == 19
     assert result["episodes"][0]["expert_plan_steps"] == 4
     assert rollout_steps == [policy_limit or 5]
+    assert result["episodes"][0]["success"] is success
 
 
 @pytest.mark.parametrize(
@@ -244,3 +253,163 @@ def test_two_beaker_pipette_uses_its_registered_policy(monkeypatch):
 
     monkeypatch.setattr(EmbodiedEnv, "create_task_program_bridge", create_sdk_bridge)
     assert env.create_task_program_bridge(program) is sdk_bridge
+
+
+def test_recorded_basket_pose_refreshes_displacement_baseline(monkeypatch):
+    from robosynchallenge.carry_pour_programs import HandleBasket
+
+    pose = torch.tensor([[0.0, 0.04, 0.0, 0.0, 0.0, 0.0, 1.0]])
+    expected = TensorDict(
+        {"rigid_objects": {"basket": {"pose": pose.clone()}}}, batch_size=[1]
+    )
+    basket = pose.clone().zero_()
+    env = SimpleNamespace(
+        device="cpu",
+        num_envs=1,
+        sim=SimpleNamespace(get_rigid_object_uid_list=lambda: ["basket"]),
+        _initial_y=torch.tensor([0.0]),
+        _stable_steps=torch.tensor([55]),
+        _basket=SimpleNamespace(get_local_pose=lambda: basket),
+        _milk=SimpleNamespace(get_local_pose=lambda: basket + basket.new_tensor(
+            [[0, 0, 0.02, 0, 0, 0, 0]]
+        )),
+    )
+    env.sim.get_articulation_uid_list = lambda: []
+    env.sim.get_cable_object_uid_list = lambda: []
+    env.on_replay_state_restored = MethodType(HandleBasket.on_replay_state_restored, env)
+    monkeypatch.setattr(
+        replay_seeded, "restore_trajectory_state",
+        lambda task, state: basket.copy_(state["rigid_objects", "basket", "pose"]),
+    )
+    monkeypatch.setattr(
+        replay_seeded, "capture_trajectory_state",
+        lambda task, state, rows: state["rigid_objects", "basket", "pose"].copy_(basket),
+    )
+
+    replay_seeded.verify_initial_state(env, expected, recorded_reset=True)
+    assert env._stable_steps.item() == 0
+    basket[0, 1] = 0.17
+    for _ in range(55):
+        _, _, metrics = HandleBasket.compute_task_state(env)
+    assert metrics["basket_displacement_y_m"].item() == pytest.approx(0.13)
+    assert not HandleBasket.is_task_success(env).item()
+
+
+@pytest.mark.parametrize("policy", ["pi0", "pi05"])
+@pytest.mark.parametrize("mode", ["train", "stats"])
+@pytest.mark.parametrize("equals", [True, False])
+def test_openpi_resolves_dataset_root_before_chdir(monkeypatch, tmp_path, policy, mode, equals):
+    repo = Path(__file__).resolve().parents[1]
+    mock_uv = tmp_path / "uv"
+    mock_uv.write_text('#!/bin/bash\nprintf "%s\\0" "$PWD" "$@"\n')
+    mock_uv.chmod(0o755)
+    caller = tmp_path / "caller"
+    caller.mkdir()
+    flag = "--data.dataset-root" if mode == "train" else "--dataset-root"
+    path = "data with spaces/dataset"
+    args = [f"{flag}={path}"] if equals else [flag, path]
+    expected = [f"{flag}={caller / path}"] if equals else [flag, str(caller / path)]
+    prefix = ["/bin/bash", str(repo / "launch/openpi.sh"), policy, mode]
+    if mode == "train":
+        prefix.extend(("config", "run", "3"))
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+    output = subprocess.check_output([*prefix, *args], cwd=caller).decode().split("\0")
+    assert output[0] == str(repo / "policy" / policy)
+    assert output[-len(expected) - 1:-1] == expected
+
+
+@pytest.mark.parametrize(
+    "xy, finger_contact, success",
+    [
+        ((0.030, 0.0), False, False),
+        ((0.01105, -0.0001), True, False),
+        ((0.0997, 0.0209), False, True),
+    ],
+)
+def test_sample_loading_requires_an_unheld_tube_in_an_opening(
+    monkeypatch, xy, finger_contact, success
+):
+    from robosynchallenge.placement_programs import MeasuredPlacementEnv, SampleLoading
+
+    monkeypatch.setattr(
+        MeasuredPlacementEnv, "is_task_success", lambda self, **kwargs: torch.tensor([True])
+    )
+    env = object.__new__(SampleLoading)
+    env.sim = SimpleNamespace(device="cpu")
+    env.cfg = SimpleNamespace(events=None)
+    env._num_envs = 1
+    env._seated_steps = torch.tensor([0])
+    env._seating_metrics = None
+    tube = torch.eye(4)[None]
+    tube[0, :3, 3] = torch.tensor([*xy, 0.067])
+    env._tube = SimpleNamespace(
+        get_local_pose=lambda **kwargs: tube,
+        body_data=SimpleNamespace(lin_vel=torch.zeros(1, 3), ang_vel=torch.zeros(1, 3)),
+    )
+    env._rack = SimpleNamespace(get_local_pose=lambda **kwargs: torch.eye(4)[None])
+    env._tube_ids = torch.tensor([[1]])
+    env._finger_ids = torch.tensor([[3, 4]])
+    touching = torch.tensor([[True, finger_contact]])
+    contacts = {"is_valid": touching, "user_ids": torch.tensor([[[1, 2], [3, 1]]])}
+    env._tube_contact = SimpleNamespace(get_data=lambda: contacts)
+
+    for step in range(1, 6):
+        env._after_observation(None)
+        env.compute_task_state()
+        env.compute_task_state()
+        assert env.is_task_success().item() == (success and step == 5)
+    touching[0, 1] = True
+    env._after_observation(None)
+    assert not env.is_task_success().item()
+
+
+def test_checkpoint_declares_gripper_units_at_the_controller_boundary(tmp_path, monkeypatch):
+    from policy import lerobot_checkpoint
+
+    processor = tmp_path / "policy_postprocessor_step_0_unnormalizer_processor.safetensors"
+    processor.write_bytes(b"unit opening processor")
+    monkeypatch.setitem(
+        lerobot_checkpoint._PUBLISHED_GRIPPER_ENCODINGS,
+        sha256(processor.read_bytes()).hexdigest(),
+        "normalized",
+    )
+    task = SimpleNamespace(
+        device="cpu",
+        active_joint_ids=[7, 4, 12, 13],
+        robot=SimpleNamespace(
+            get_joint_ids=lambda name, remove_mimic: {"left_eef": [4], "right_eef": [13]}[name]
+        ),
+        single_action_space=SimpleNamespace(
+            low=np.array([-3.0, 0.0, -3.0, 0.0]),
+            high=np.array([3.0, 0.05, 3.0, 0.05]),
+        ),
+    )
+    env = SimpleNamespace(unwrapped=task)
+    encoding = lerobot_checkpoint.gripper_action_encoding(tmp_path)
+    action = torch.tensor([[0.2, 0.5, -0.4, 0.5]])
+    meters = torch.tensor([[0.2, 0.025, -0.4, 0.025]])
+    torch.testing.assert_close(lerobot_checkpoint.controller_action(action, env, encoding), meters)
+    assert action[0, 1].item() == 0.5
+    processor.write_bytes(b"controller units processor")
+    encoding = lerobot_checkpoint.gripper_action_encoding(tmp_path)
+    assert encoding == "meters"
+    torch.testing.assert_close(lerobot_checkpoint.controller_action(meters, env, encoding), meters)
+
+
+def test_recorded_placement_plan_completes_only_after_all_actions():
+    from robosynchallenge.placement_programs import MeasuredPlacementEnv
+
+    env = object.__new__(MeasuredPlacementEnv)
+    env.sim = SimpleNamespace(device="cpu")
+    env._num_envs = 1
+    env._active_task_program_bridge = None
+    env._elapsed_steps = torch.tensor([0])
+
+    with env.recorded_task_program(12):
+        assert not env._task_program_completion_mask().item()
+        env._elapsed_steps.fill_(11)
+        assert not env._task_program_completion_mask().item()
+        env._elapsed_steps.fill_(12)
+        assert env._task_program_completion_mask().item()
+
+    assert not env._task_program_completion_mask().item()

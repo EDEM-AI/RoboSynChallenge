@@ -255,6 +255,7 @@ class RecordingEnvProxy:
     def step(self, action):
         obs, reward, terminated, truncated, info = self._env.step(action)
         if self._max_steps is not None:
+            info = {**info, "environment_truncated": truncated}
             truncated = truncated | (info["elapsed_steps"] >= self._max_steps)
         if self._recorder and not (
             self._as_done(terminated) or self._as_done(truncated)
@@ -759,12 +760,14 @@ def main():
                         infer_time=f"{new_times[-1]:.3f}s" if new_times else "cached",
                     )
 
-                    is_truncated = RecordingEnvProxy._as_done(truncated)
-                    if not is_truncated and env.get_wrapper_attr("is_task_success")():
+                    environment_truncated = RecordingEnvProxy._as_done(
+                        info.get("environment_truncated", truncated)
+                    )
+                    if not environment_truncated and env.get_wrapper_attr("is_task_success")():
                         episode_success = True
                         progress_bar.write("Task success!")
                         break
-                    if is_truncated:
+                    if RecordingEnvProxy._as_done(truncated):
                         progress_bar.write("Task timeout!")
                         break
             finally:

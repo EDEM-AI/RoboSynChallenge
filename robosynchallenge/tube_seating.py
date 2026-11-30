@@ -24,6 +24,29 @@ from .insertion_targets import InsertionPlaceFactory
 _TUBE_RIM_Z = 0.09751
 
 
+def rack_seating(tube, rack):
+    """Measure the tube against every opening in the scaled rack mesh."""
+    rack_inverse = rack[:, :3, :3].transpose(-1, -2)
+    center = (rack_inverse @ (tube[:, :3, 3:] - rack[:, :3, 3:])).squeeze(-1)
+    axis = (rack_inverse @ tube[:, :3, 2:3]).squeeze(-1)
+
+    # Circles fitted to the guide cross section at 33 mm in rack coordinates.
+    # The 55 openings form an 11-column by 5-row grid.
+    grid = torch.cartesian_prod(
+        torch.arange(11, device=tube.device, dtype=tube.dtype),
+        torch.arange(5, device=tube.device, dtype=tube.dtype),
+    )
+    holes = grid @ tube.new_tensor(((0.0221605, 0.0000329), (-0.0000309, 0.0208997)))
+    holes += tube.new_tensor((-0.1218521, -0.0420985))
+    at_guide = center[:, :2] + axis[:, :2] * (
+        (0.033 - center[:, 2:3]) / axis[:, 2:3].clamp_min(0.01)
+    )
+    offset = (at_guide[:, None] - holes).norm(dim=-1).amin(dim=1)
+    tip_height = center[:, 2] - _TUBE_RIM_Z * axis[:, 2]
+    seated = (offset <= 0.003) & ((tip_height + 0.0305).abs() <= 0.005)
+    return seated, offset, tip_height
+
+
 @dataclass(frozen=True)
 class SeatTubeFromRimFactory:
     """Register a native MoveEndEffector invocation for the free right hand."""

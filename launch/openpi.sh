@@ -13,6 +13,36 @@ source_dir="$repo/policy/$policy"
 export PYTHONPATH="$repo:$source_dir/src:$source_dir/packages/openpi-client/src"
 export XLA_PYTHON_CLIENT_PREALLOCATE="${XLA_PYTHON_CLIENT_PREALLOCATE:-false}"
 
+# Resolve dataset paths before switching to the OpenPI source directory.
+resolve_dataset_root() {
+    local flag value
+    openpi_args=()
+    while (( $# )); do
+        case "$1" in
+            --dataset-root|--data.dataset-root)
+                flag=$1
+                shift
+                if [[ "$#" -eq 0 || "$1" == --* ]]; then
+                    echo "$flag requires a dataset path." >&2
+                    exit 2
+                fi
+                value=$1
+                [[ "$value" == /* || -z "$value" ]] || value="$PWD/$value"
+                openpi_args+=("$flag" "$value")
+                ;;
+            --dataset-root=*|--data.dataset-root=*)
+                value=${1#*=}
+                [[ "$value" == /* || -z "$value" ]] || value="$PWD/$value"
+                openpi_args+=("${1%%=*}=$value")
+                ;;
+            *)
+                openpi_args+=("$1")
+                ;;
+        esac
+        shift
+    done
+}
+
 case "$mode" in
     train)
         config=${1:?Provide an OpenPI training config}
@@ -20,12 +50,14 @@ case "$mode" in
         gpu=${3:?Provide a GPU ID}
         shift 3
         export CUDA_VISIBLE_DEVICES="$gpu"
+        resolve_dataset_root "$@"
         cd "$source_dir"
-        exec uv run --project "$repo" --locked --python 3.12 python scripts/train.py "$config" --exp-name="$name" "$@"
+        exec uv run --project "$repo" --locked --python 3.12 python scripts/train.py "$config" --exp-name="$name" "${openpi_args[@]}"
         ;;
     stats)
+        resolve_dataset_root "$@"
         cd "$source_dir"
-        exec uv run --project "$repo" --locked --python 3.12 python scripts/compute_norm_stats.py "$@"
+        exec uv run --project "$repo" --locked --python 3.12 python scripts/compute_norm_stats.py "${openpi_args[@]}"
         ;;
     serve)
         if [[ "$#" -eq 0 && -n "${SERVER_ARGS:-}" ]]; then
