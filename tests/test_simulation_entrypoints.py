@@ -1,9 +1,11 @@
 """CPU regressions for policy evaluation and recorded replay entry points."""
 
 import json
-from hashlib import sha256
+import os
+import re
 import subprocess
 from contextlib import nullcontext
+from hashlib import sha256
 from pathlib import Path
 from types import MethodType, SimpleNamespace
 
@@ -295,10 +297,77 @@ def test_recorded_basket_pose_refreshes_displacement_baseline(monkeypatch):
     assert not HandleBasket.is_task_success(env).item()
 
 
+@pytest.mark.parametrize("lift, success", [(0.02, False), (0.04, True)])
+def test_recorded_bottle_pose_refreshes_lift_baseline(lift, success):
+    from robosynchallenge.carry_pour_programs import WaterPouring, _BOTTLE_MOUTH_HEIGHT
+
+    pose = torch.tensor([[0.0, 0.0, 0.83, 0.0, 0.0, 0.0, 1.0]])
+    restored = pose.clone()
+    restored[0, 2] = 0.87
+    robot_pose = torch.tensor([[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]])
+    qpos = torch.zeros(1, 14)
+    expected = TensorDict(
+        {
+            "robot": {"root_pose": robot_pose.clone(), "qpos": qpos.clone()},
+            "rigid_objects": {"bottle": {"pose": restored}},
+        },
+        batch_size=[1],
+    )
+    bottle = torch.eye(4)[None]
+    cup = torch.eye(4)[None]
+    cup[0, 1, 3] = _BOTTLE_MOUTH_HEIGHT
+    cup[0, 2, 3] = 0.75
+
+    def bottle_pose(to_matrix=False):
+        if to_matrix:
+            bottle[:, :3, 3] = pose[:, :3]
+            return bottle
+        return pose
+
+    rigid_bottle = SimpleNamespace(get_local_pose=bottle_pose, set_local_pose=pose.copy_)
+    env = SimpleNamespace(
+        device="cpu",
+        num_envs=1,
+        sim=SimpleNamespace(
+            get_rigid_object_uid_list=lambda: ["bottle"],
+            get_articulation_uid_list=lambda: [],
+            get_cable_object_uid_list=lambda: [],
+            _rigid_objects={"bottle": rigid_bottle},
+        ),
+        robot=SimpleNamespace(
+            get_local_pose=lambda: robot_pose,
+            set_local_pose=robot_pose.copy_,
+            get_qpos=lambda: qpos,
+            set_qpos=lambda value, *, target: qpos.copy_(value),
+            get_link_pose=lambda name: pose,
+        ),
+        _bottle=rigid_bottle,
+        _cup=SimpleNamespace(get_local_pose=lambda **kwargs: cup),
+        _initial_bottle_z=pose[:, 2].clone(),
+        _grasped=torch.tensor([True]),
+        _lost_grasp=torch.tensor([True]),
+        _poured=torch.tensor([True]),
+        _success=torch.tensor([True]),
+    )
+    env.on_replay_state_restored = MethodType(WaterPouring.on_replay_state_restored, env)
+    replay_seeded.verify_initial_state(env, expected, recorded_reset=True)
+    assert env._initial_bottle_z.item() == pytest.approx(0.87)
+    assert not any(flag.item() for flag in (env._grasped, env._lost_grasp, env._poured, env._success))
+
+    pose[0, 2] += lift
+    WaterPouring.compute_task_state(env)
+    bottle[0, :3, :3] = torch.tensor([[1, 0, 0], [0, 0, -1], [0, 1, 0]])
+    WaterPouring.compute_task_state(env)
+    assert WaterPouring.is_task_success(env).item() == success
+
+
 @pytest.mark.parametrize("policy", ["pi0", "pi05"])
 @pytest.mark.parametrize("mode", ["train", "stats"])
 @pytest.mark.parametrize("equals", [True, False])
-def test_openpi_resolves_dataset_root_before_chdir(monkeypatch, tmp_path, policy, mode, equals):
+@pytest.mark.parametrize("path", ["data with spaces/dataset", "~/data with spaces/dataset"])
+def test_openpi_resolves_dataset_root_before_chdir(
+    monkeypatch, tmp_path, policy, mode, equals, path
+):
     repo = Path(__file__).resolve().parents[1]
     mock_uv = tmp_path / "uv"
     mock_uv.write_text('#!/bin/bash\nprintf "%s\\0" "$PWD" "$@"\n')
@@ -306,9 +375,9 @@ def test_openpi_resolves_dataset_root_before_chdir(monkeypatch, tmp_path, policy
     caller = tmp_path / "caller"
     caller.mkdir()
     flag = "--data.dataset-root" if mode == "train" else "--dataset-root"
-    path = "data with spaces/dataset"
     args = [f"{flag}={path}"] if equals else [flag, path]
-    expected = [f"{flag}={caller / path}"] if equals else [flag, str(caller / path)]
+    resolved = path if path.startswith("~/") else str(caller / path)
+    expected = [f"{flag}={resolved}"] if equals else [flag, resolved]
     prefix = ["/bin/bash", str(repo / "launch/openpi.sh"), policy, mode]
     if mode == "train":
         prefix.extend(("config", "run", "3"))
@@ -316,6 +385,13 @@ def test_openpi_resolves_dataset_root_before_chdir(monkeypatch, tmp_path, policy
     output = subprocess.check_output([*prefix, *args], cwd=caller).decode().split("\0")
     assert output[0] == str(repo / "policy" / policy)
     assert output[-len(expected) - 1:-1] == expected
+
+
+def test_sample_loading_rejects_disabled_sensors_before_simulation():
+    from robosynchallenge.placement_programs import SampleLoading
+
+    with pytest.raises(ValueError, match="requires a contact sensor.*--disable_sensor"):
+        SampleLoading(SimpleNamespace(enable_sensor=False))
 
 
 @pytest.mark.parametrize(
@@ -361,6 +437,33 @@ def test_sample_loading_requires_an_unheld_tube_in_an_opening(
     touching[0, 1] = True
     env._after_observation(None)
     assert not env.is_task_success().item()
+
+
+def test_released_processor_fingerprints_are_sha256():
+    from policy.lerobot_checkpoint import _PUBLISHED_GRIPPER_ENCODINGS
+
+    assert all(re.fullmatch("[0-9a-f]{64}", digest) for digest in _PUBLISHED_GRIPPER_ENCODINGS)
+
+
+def test_published_checkpoints_declare_gripper_units():
+    from policy import lerobot_checkpoint
+
+    root = os.environ.get("ROBOSYN_PUBLISHED_CHECKPOINTS")
+    if not root:
+        pytest.skip("Set ROBOSYN_PUBLISHED_CHECKPOINTS to the downloaded ACT/DP releases.")
+
+    seen = {}
+    for policy in ("ACT", "DP"):
+        for checkpoint in sorted(Path(root).glob(f"{policy}_sim_*")):
+            task = checkpoint.name.split("_sim_", 1)[1]
+            processor = checkpoint / "policy_postprocessor_step_0_unnormalizer_processor.safetensors"
+            expected = "meters" if task in {"click_bell", "table_rearrangement"} else "normalized"
+            digest = sha256(processor.read_bytes()).hexdigest()
+            assert lerobot_checkpoint._PUBLISHED_GRIPPER_ENCODINGS.get(digest) == expected, checkpoint.name
+            assert lerobot_checkpoint.gripper_action_encoding(checkpoint) == expected
+            seen[digest] = expected
+
+    assert seen == lerobot_checkpoint._PUBLISHED_GRIPPER_ENCODINGS
 
 
 def test_checkpoint_declares_gripper_units_at_the_controller_boundary(tmp_path, monkeypatch):

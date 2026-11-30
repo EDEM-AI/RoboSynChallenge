@@ -27,12 +27,12 @@ resolve_dataset_root() {
                     exit 2
                 fi
                 value=$1
-                [[ "$value" == /* || -z "$value" ]] || value="$PWD/$value"
+                [[ "$value" == /* || "$value" == "~" || "$value" == "~/"* || -z "$value" ]] || value="$PWD/$value"
                 openpi_args+=("$flag" "$value")
                 ;;
             --dataset-root=*|--data.dataset-root=*)
                 value=${1#*=}
-                [[ "$value" == /* || -z "$value" ]] || value="$PWD/$value"
+                [[ "$value" == /* || "$value" == "~" || "$value" == "~/"* || -z "$value" ]] || value="$PWD/$value"
                 openpi_args+=("${1%%=*}=$value")
                 ;;
             *)

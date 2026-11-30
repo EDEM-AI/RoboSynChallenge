@@ -26,7 +26,7 @@ _PUBLISHED_GRIPPER_ENCODINGS = {
     "24c9ff645835a1be686df468930c506729ad6999fe5061cdc476e54f617322cb": "normalized",  # DP items_handover
     "b90a28e65d1aabe33647a060adba1dba44ddc81781b6f98b32049cc0d30d2f3f": "normalized",  # DP manipulate_pipette
     "e790cb67508324a34db556220d8924c349b5215a478302086fcf78d263c914c9": "normalized",  # DP mixer_operating
-    "237ec7dad6a69253282f5d19e9053cbacd643532fc80d365c909c7c52481f4": "normalized",  # DP sample_loading
+    "237ec7dad6a69253282f5d17f9e9053cbacd643532fc80d365c909c7c52481f4": "normalized",  # DP sample_loading
     "48344c495f71969ebc9d127301c7298d92d037a28393acbfb0d63d7aa5f2eb24": "normalized",  # DP water_pouring
     "59f413400ab10611ef326ca3f3b2f45e85dc7fe8806687e0a725f96b027fd674": "meters",  # ACT click_bell
     "e9cb19e95aae89aa7fefca4474db1479aeb0c6ed412822d15a2602068de6924a": "meters",  # ACT table_rearrangement

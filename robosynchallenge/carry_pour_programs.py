@@ -665,13 +665,15 @@ class WaterPouring(EmbodiedEnv):
 
     def reset(self, seed=None, options=None):
         obs, info = super().reset(seed=seed, options=options)
-        rows = (options or {}).get("reset_ids", slice(None))
-        self._initial_bottle_z[rows] = self._bottle.get_local_pose()[rows, 2]
-        self._grasped[rows] = False
-        self._lost_grasp[rows] = False
-        self._poured[rows] = False
-        self._success[rows] = False
+        self.on_replay_state_restored((options or {}).get("reset_ids", slice(None)))
         return obs, info
+
+    def on_replay_state_restored(self, env_ids):
+        self._initial_bottle_z[env_ids] = self._bottle.get_local_pose()[env_ids, 2]
+        self._grasped[env_ids] = False
+        self._lost_grasp[env_ids] = False
+        self._poured[env_ids] = False
+        self._success[env_ids] = False
 
     def compute_task_state(self, **kwargs):
         bottle = self._bottle.get_local_pose(to_matrix=True)

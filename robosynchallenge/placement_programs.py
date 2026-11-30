@@ -307,6 +307,11 @@ class SampleLoading(InvocationMotionPolicyEnv, MeasuredPlacementEnv):
     simulation_uids = {"test_tube": "cube"}
 
     def __init__(self, cfg, **kwargs):
+        if not cfg.enable_sensor:
+            raise ValueError(
+                "SampleLoading requires a contact sensor to verify gripper release. "
+                "Remove --disable_sensor and keep sensors enabled."
+            )
         if (cfg.extensions or {}).get("shallow_tube_handover", False):
             if cfg.task_program is None:
                 cfg.task_program = _SHALLOW_TUBE_PROGRAM
