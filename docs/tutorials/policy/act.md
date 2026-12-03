@@ -72,6 +72,6 @@ bash policy/act/eval.sh "${task_name}" random "${checkpoint_path}" 0 \
 
 To load the published checkpoint automatically, use `bash launch/eval_policy.sh act click_bell clear 0 --headless true`.
 
-The evaluator identifies the gripper encoding of each released checkpoint from its saved action processor. For a custom checkpoint trained with normalized `[0, 1]` gripper openings, pass `--gripper_action_encoding normalized`. Checkpoints trained on controller commands in meters use the default `meters`.
+The launcher saves the gripper encoding with new checkpoints. For a custom dataset whose encoding the launcher cannot determine, add `--gripper_action_encoding=normalized` for `[0, 1]` openings or `--gripper_action_encoding=meters` for controller commands in meters. For a checkpoint without a known encoding, pass `--gripper_action_encoding normalized` or `--gripper_action_encoding meters` to the evaluator.
 
 The evaluation results, including videos, are saved under `eval_result/{task_name}/act/{setting}/{train_config_name}/{model_name}/{timestamp}/`.

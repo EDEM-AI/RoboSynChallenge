@@ -12,6 +12,7 @@ import torch
 
 from .pi_model import PI0
 from policy.inference_timing import finish_inference, start_inference
+from policy.rollout import policy_step_done
 
 
 def encode_action(action, env):
@@ -131,13 +132,7 @@ def eval(env, model, obs):
     truncated = False
     for action_tensor in action_tensors:
         final_obs, reward, terminated, truncated, info = env.step(action_tensor)
-        # The `gym_config` setting configures the `actionmanager` to support delta action input;
-        # the default action must be absolute `qpos`.
-        if bool(torch.as_tensor(env.unwrapped.is_task_success()).any()):
-            break
-        if bool(torch.as_tensor(terminated).any()) or bool(
-            torch.as_tensor(truncated).any()
-        ):
+        if policy_step_done(env, terminated, truncated, info):
             break
         # Update observation window after each step
         img_arr, state = encode_obs(final_obs)

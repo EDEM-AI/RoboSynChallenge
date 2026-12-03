@@ -236,7 +236,7 @@ class EvaluationContractTests(unittest.TestCase):
             return obs, 0, False, False, {}
 
         env = SimpleNamespace(step=step, _current_instruction="test instruction",
-            unwrapped=SimpleNamespace(device="cpu", single_action_space=SimpleNamespace(
+            unwrapped=SimpleNamespace(device="cpu", is_task_success=lambda: False, single_action_space=SimpleNamespace(
                 shape=(14,), low=np.full(14, -1), high=np.full(14, 1))))
         with patch.object(worker, "_clock", side_effect=self.clock.now), \
                 patch.object(adapter, "start_inference", side_effect=self.clock.now), \
@@ -278,7 +278,7 @@ class EvaluationContractTests(unittest.TestCase):
                     rescale_gripper=True, gripper_indices=(6, 13), gripper_source_range=(0, 1),
                     maybe_print_action_debug=lambda actions: self.clock.advance(10),
                     maybe_print_env_action_debug=lambda action: self.clock.advance(10))
-                env = SimpleNamespace(unwrapped=SimpleNamespace(device="cpu"), step=step)
+                env = SimpleNamespace(unwrapped=SimpleNamespace(device="cpu", is_task_success=lambda: False), step=step)
                 with patch.object(adapter, "encode_obs", side_effect=encode_obs), \
                         patch.object(adapter, "encode_action", side_effect=encode_action), \
                         patch.object(adapter, "start_inference", side_effect=self.clock.now), \

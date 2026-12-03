@@ -1,5 +1,6 @@
 """Load saved LeRobot processors and run policy inference."""
 
+import json
 from hashlib import sha256
 from pathlib import Path
 
@@ -35,15 +36,43 @@ _PUBLISHED_GRIPPER_ENCODINGS = {
 }
 
 
+GRIPPER_ENCODING_TAG = "robosynchallenge:gripper-action-encoding:"
+GRIPPER_ENCODINGS = ("meters", "normalized")
+
+
+def encoding_from_tags(tags):
+    declarations = {
+        tag.removeprefix(GRIPPER_ENCODING_TAG)
+        for tag in tags or ()
+        if tag.startswith(GRIPPER_ENCODING_TAG)
+    }
+    if not declarations:
+        return None
+    if len(declarations) != 1 or not declarations.issubset(GRIPPER_ENCODINGS):
+        raise ValueError("Conflicting or invalid gripper action encodings in policy tags.")
+    return next(iter(declarations))
+
+
 def gripper_action_encoding(checkpoint_path, declared=None):
     if declared is not None:
-        if declared not in {"meters", "normalized"}:
+        if declared not in GRIPPER_ENCODINGS:
             raise ValueError("gripper_action_encoding must be meters or normalized.")
         return declared
-    processor = Path(checkpoint_path) / "policy_postprocessor_step_0_unnormalizer_processor.safetensors"
-    if not processor.is_file():
-        return "meters"
-    return _PUBLISHED_GRIPPER_ENCODINGS.get(sha256(processor.read_bytes()).hexdigest(), "meters")
+    root = Path(checkpoint_path)
+    config = root / "config.json"
+    if config.is_file():
+        saved = encoding_from_tags(json.loads(config.read_text()).get("tags"))
+        if saved is not None:
+            return saved
+    processor = root / "policy_postprocessor_step_0_unnormalizer_processor.safetensors"
+    if processor.is_file():
+        known = _PUBLISHED_GRIPPER_ENCODINGS.get(sha256(processor.read_bytes()).hexdigest())
+        if known is not None:
+            return known
+    raise ValueError(
+        f"Cannot determine gripper action encoding for {root}. "
+        "Specify --gripper_action_encoding meters or normalized."
+    )
 
 
 def controller_action(action, env, encoding):

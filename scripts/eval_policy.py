@@ -52,6 +52,7 @@ def add_policy_dependency_paths(policy_name):
 
 import embodichain.lab.gym.utils.gym_utils as gym_utils
 from embodichain.utils import logger as emb_logger
+from policy.rollout import any_done, policy_step_succeeded
 
 def load_policy_adapter(policy_name):
     """Dynamically import a policy adapter package.
@@ -258,7 +259,7 @@ class RecordingEnvProxy:
             info = {**info, "environment_truncated": truncated}
             truncated = truncated | (info["elapsed_steps"] >= self._max_steps)
         if self._recorder and not (
-            self._as_done(terminated) or self._as_done(truncated)
+            any_done(terminated) or any_done(truncated)
         ):
             self._recorder.record(obs)
         return obs, reward, terminated, truncated, info
@@ -281,13 +282,6 @@ class RecordingEnvProxy:
             info = env.get_info()
         return obs, info
 
-    @staticmethod
-    def _as_done(value):
-        if isinstance(value, torch.Tensor):
-            return bool(value.any().item())
-        if isinstance(value, np.ndarray):
-            return bool(value.any())
-        return bool(value)
 
 
 def prepare_episode_reset(env, seed):
@@ -559,6 +553,8 @@ def main():
         raise ValueError("Evaluation requires a task name and a clear or random scene.")
     from robosynchallenge.hub import CHECKPOINT_PREFIXES, checkpoint_directory
 
+    if policy_name == "smolvla" and "checkpoint_dir" in config:
+        raise ValueError("SmolVLA accepts --checkpoint_path. Replace --checkpoint_dir.")
     if policy_name in CHECKPOINT_PREFIXES:
         checkpoint_path = config.get("checkpoint_path")
         config["checkpoint_path"] = str(
@@ -760,14 +756,11 @@ def main():
                         infer_time=f"{new_times[-1]:.3f}s" if new_times else "cached",
                     )
 
-                    environment_truncated = RecordingEnvProxy._as_done(
-                        info.get("environment_truncated", truncated)
-                    )
-                    if not environment_truncated and env.get_wrapper_attr("is_task_success")():
+                    if policy_step_succeeded(eval_env, truncated, info):
                         episode_success = True
                         progress_bar.write("Task success!")
                         break
-                    if RecordingEnvProxy._as_done(truncated):
+                    if any_done(truncated):
                         progress_bar.write("Task timeout!")
                         break
             finally:

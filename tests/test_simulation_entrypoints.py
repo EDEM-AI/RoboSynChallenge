@@ -493,10 +493,79 @@ def test_checkpoint_declares_gripper_units_at_the_controller_boundary(tmp_path, 
     meters = torch.tensor([[0.2, 0.025, -0.4, 0.025]])
     torch.testing.assert_close(lerobot_checkpoint.controller_action(action, env, encoding), meters)
     assert action[0, 1].item() == 0.5
-    processor.write_bytes(b"controller units processor")
-    encoding = lerobot_checkpoint.gripper_action_encoding(tmp_path)
-    assert encoding == "meters"
+    processor.write_bytes(b"unknown processor")
+    with pytest.raises(ValueError, match="Specify --gripper_action_encoding"):
+        lerobot_checkpoint.gripper_action_encoding(tmp_path)
+    encoding = lerobot_checkpoint.gripper_action_encoding(tmp_path, "meters")
     torch.testing.assert_close(lerobot_checkpoint.controller_action(meters, env, encoding), meters)
+
+
+@pytest.mark.parametrize(
+    "policy, dataset_id, override, expected",
+    [
+        ("act", "han-xudong/cobotmagic_Sim_drawer_open_place", None, "normalized"),
+        ("diffusion", "han-xudong/cobotmagic_Sim_water_pouring", None, "normalized"),
+        ("diffusion", "han-xudong/cobotmagic_Sim_table_rearrangement", None, "meters"),
+        ("act", "custom/dataset", "meters", "meters"),
+    ],
+)
+def test_training_persists_units_in_native_policy_config(tmp_path, monkeypatch, policy, dataset_id, override, expected):
+    from lerobot.configs.policies import PreTrainedConfig
+    from policy.lerobot_checkpoint import gripper_action_encoding
+    from scripts import train_lerobot
+
+    seen = []
+    def save_config(config):
+        config.validate()
+        config.policy.save_pretrained(tmp_path / "pretrained_model")
+        seen.append(config)
+
+    monkeypatch.setattr(train_lerobot, "train", SimpleNamespace(__wrapped__=save_config))
+    monkeypatch.setattr("sys.argv", ["train_lerobot.py"])
+    options = ["--policy.tags=['user-tag']", "--policy.device=cpu"]
+    if override is not None:
+        options.extend(("--gripper_action_encoding", override))
+    train_lerobot.run_training(policy, dataset_id, tmp_path / "run", options)
+    assert len(seen) == 1
+    saved = tmp_path / "pretrained_model"
+    assert gripper_action_encoding(saved) == expected
+    assert "user-tag" in PreTrainedConfig.from_pretrained(saved).tags
+
+
+def test_recorded_replay_restores_before_saving_initial_observation(monkeypatch):
+    task = SimpleNamespace(qpos=0.1)
+    frames = []
+    first_action_state = []
+
+    def reset(*, seed, options):
+        task.qpos = 0.1
+        if prepare := options.get("episode_prepare"):
+            prepare()
+        frames.append(task.qpos)
+
+    def restore(env, qpos, *, recorded_reset):
+        assert recorded_reset
+        env.qpos = qpos
+
+    env = SimpleNamespace(unwrapped=task, reset=reset)
+    monkeypatch.setattr(replay_seeded, "verify_initial_state", restore)
+    replay_seeded.reset_for_replay(env, 42, 0.4, recorded_reset=True)
+    first_action_state.append(task.qpos)
+    assert frames == first_action_state == [0.4]
+
+
+def test_smolvla_rejects_legacy_checkpoint_before_hub_lookup(monkeypatch, tmp_path):
+    from robosynchallenge import hub
+
+    config = {
+        "policy_name": "smolvla", "task_name": "click_bell",
+        "setting": "clear", "checkpoint_dir": str(tmp_path),
+    }
+    monkeypatch.setattr(eval_policy, "parse_args_and_config", lambda: config)
+    monkeypatch.setattr(eval_policy, "select_cuda_device", lambda cfg: None)
+    monkeypatch.setattr(hub, "checkpoint_directory", lambda *args: pytest.fail("Unexpected Hub lookup"))
+    with pytest.raises(ValueError, match="--checkpoint_path"):
+        eval_policy.main()
 
 
 def test_recorded_placement_plan_completes_only_after_all_actions():
@@ -516,3 +585,35 @@ def test_recorded_placement_plan_completes_only_after_all_actions():
         assert env._task_program_completion_mask().item()
 
     assert not env._task_program_completion_mask().item()
+
+
+@pytest.mark.parametrize(
+    "policy_limit, native_limit, expected_step, success",
+    [(9, 10, 5, True), (5, 10, 5, True), (4, 10, 4, False), (9, 5, 5, False)],
+)
+def test_smolvla_stops_on_transient_success_inside_chunk(
+    monkeypatch, policy_limit, native_limit, expected_step, success
+):
+    from policy.rollout import policy_step_succeeded
+    from policy.smolvla import deploy_policy
+
+    env = eval_policy.RecordingEnvProxy(
+        BudgetEnv(native_limit, success_step=5), max_steps=policy_limit
+    )
+    model = SimpleNamespace(
+        infer=lambda obs, task: [None] * 6,
+        image_keys={},
+        last_inference_times_s=[],
+        last_inference_action_indices=[],
+        rescale_gripper=False,
+        gripper_indices=(),
+        gripper_source_range=(0, 1),
+        maybe_print_action_debug=lambda actions: None,
+        maybe_print_env_action_debug=lambda action: None,
+    )
+    env.unwrapped.device = "cpu"
+    monkeypatch.setattr(deploy_policy, "encode_obs", lambda *args, **kwargs: {})
+    monkeypatch.setattr(deploy_policy, "encode_action", lambda *args, **kwargs: None)
+    _, info, truncated, _ = deploy_policy.eval(env, model, {})
+    assert env.steps == expected_step
+    assert policy_step_succeeded(env, truncated, info) is success

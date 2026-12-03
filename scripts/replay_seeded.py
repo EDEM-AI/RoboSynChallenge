@@ -67,6 +67,19 @@ def verify_initial_state(env, expected, *, recorded_reset=False):
             refresh_task_state(env_ids)
 
 
+def reset_for_replay(env, seed, initial_state, *, recorded_reset):
+    prepare_episode_reset(env, seed)
+    task = env.unwrapped
+    options = {"save_data": False}
+    if recorded_reset:
+        options["episode_prepare"] = lambda: verify_initial_state(
+            task, initial_state, recorded_reset=True
+        )
+    env.reset(seed=seed, options=options)
+    if not recorded_reset:
+        verify_initial_state(task, initial_state)
+
+
 def controller_actions(commands, spec):
     for frame in commands.unbind(dim=1):
         targets = {"qpos": frame[:, slice(*spec.qpos_slice)]}
@@ -143,10 +156,8 @@ def main():
             meta["step_dt"], task.step_dt, rel_tol=1e-6
         ):
             raise ValueError("The recorded controller does not match the scene.")
-        prepare_episode_reset(env, seed)
-        env.reset(seed=seed, options={"save_data": False})
-        verify_initial_state(
-            task, data["states"][:, 0], recorded_reset=args.recorded_reset
+        reset_for_replay(
+            env, seed, data["states"][:, 0], recorded_reset=args.recorded_reset
         )
 
         commands = data["actions"].to(task.device)

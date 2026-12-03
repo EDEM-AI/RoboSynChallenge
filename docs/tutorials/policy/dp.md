@@ -34,7 +34,7 @@ You usually do not need to edit source code for a new task. Instead, pass the da
 # dataset: a task name, a Hub repo ID, or a local dataset directory
 # output_dir: where checkpoints will be saved
 CUDA_VISIBLE_DEVICES=0 bash launch/train_policy.sh diffusion "${dataset}" "${output_dir}" \
-  --steps=80000 --batch_size=32 --policy.horizon=20 \
+  --steps=80000 --batch_size=32 --policy.horizon=16 \
   --policy.n_action_steps=8 --log_freq=100 --save_freq=10000
 ```
 
@@ -44,7 +44,7 @@ For 2-GPU training with global batch size 64, start from the repository root:
 export CUDA_VISIBLE_DEVICES=0,1
 uv run --locked --python 3.12 torchrun --standalone --nproc_per_node=2 \
   -m scripts.train_lerobot diffusion "${dataset}" "${output_dir}" \
-  --batch_size=32 --policy.horizon=20 --policy.n_action_steps=8 \
+  --batch_size=32 --policy.horizon=16 --policy.n_action_steps=8 \
   --steps=80000 --log_freq=100 --save_freq=10000
 ```
 
@@ -72,6 +72,6 @@ bash policy/dp/eval.sh "${task_name}" random "${checkpoint_path}" 0 \
 
 To load the published checkpoint automatically, use `bash launch/eval_policy.sh dp click_bell clear 0 --headless true`.
 
-The evaluator identifies the gripper encoding of each released checkpoint from its saved action processor. For a custom checkpoint trained with normalized `[0, 1]` gripper openings, pass `--gripper_action_encoding normalized`. Checkpoints trained on controller commands in meters use the default `meters`.
+The launcher saves the gripper encoding with new checkpoints. For a custom dataset whose encoding the launcher cannot determine, add `--gripper_action_encoding=normalized` for `[0, 1]` openings or `--gripper_action_encoding=meters` for controller commands in meters. For a checkpoint without a known encoding, pass `--gripper_action_encoding normalized` or `--gripper_action_encoding meters` to the evaluator.
 
 The evaluation results, including videos, are saved under `eval_result/{task_name}/dp/{setting}/{train_config_name}/{model_name}/{timestamp}/`.

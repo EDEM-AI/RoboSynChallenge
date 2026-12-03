@@ -16,6 +16,7 @@ import numpy as np
 import torch
 
 from policy.inference_timing import finish_inference, start_inference
+from policy.rollout import policy_step_done
 
 
 def _to_numpy(value) -> np.ndarray:
@@ -135,7 +136,7 @@ def encode_action(
 class SmolVLAWorkerClient:
     def __init__(self, usr_args: dict):
         policy_root = Path(__file__).resolve().parent
-        checkpoint = usr_args.get("checkpoint_path") or usr_args.get("checkpoint_dir")
+        checkpoint = usr_args.get("checkpoint_path")
         self.checkpoint_dir = Path(checkpoint).resolve()
         self.device = usr_args.get("pytorch_device", "cuda")
         self.smolvla_steps = int(usr_args.get("smolvla_steps", 10))
@@ -336,8 +337,10 @@ class SmolVLAWorkerClient:
 
 
 def get_model(usr_args):
-    if not (usr_args.get("checkpoint_path") or usr_args.get("checkpoint_dir")):
-        raise ValueError("Provide the LeRobot checkpoint directory.")
+    if "checkpoint_dir" in usr_args:
+        raise ValueError("SmolVLA accepts --checkpoint_path. Replace --checkpoint_dir.")
+    if not usr_args.get("checkpoint_path"):
+        raise ValueError("Provide the LeRobot checkpoint directory with --checkpoint_path.")
     return SmolVLAWorkerClient(usr_args)
 
 
@@ -376,7 +379,7 @@ def eval(env, model, obs):
             inference_times_s[inference_samples[index]] += action_times_s[0]
         model.maybe_print_env_action_debug(action_tensor)
         final_obs, reward, terminated, truncated, info = env.step(action_tensor)
-        if bool(_to_numpy(truncated).reshape(-1)[0]):
+        if policy_step_done(env, terminated, truncated, info):
             break
 
     return final_obs, info, truncated, inference_times_s
