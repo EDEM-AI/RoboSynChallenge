@@ -224,6 +224,63 @@ def test_expert_bridge_selects_motion_preset_for_one_occurrence(
     )
 
 
+def test_water_pouring_cup_grasp_follows_arm_bearing():
+    from embodichain.lab.sim.atomic_skills import AntipodalAffordance, ObjectSemantics
+    from embodichain.lab.task_program.semantics.calls import RegisteredSemanticCall
+
+    from robosynchallenge.carry_pour_programs import CupPickup, _POUR_ADAPTER
+
+    preset = _POUR_ADAPTER.registration.robot_profile_binding.presets[0]
+    options = preset.skill_option_template(CupPickup.call_id)
+    assert options.approach_along_grasp_axis
+
+    bases = torch.tensor([[0.2, 0.3, 0.83], [0.1, 0.3, 0.83], [0.3, 1.0, 0.83]])
+
+    def compute_ik(*, pose, joint_seed, name, env_ids, continuous):
+        assert name == "left_arm" and continuous
+        assert pose.shape == (14, 3, 4, 4)
+        assert env_ids.tolist() == [2] * 7 + [0] * 7
+        assert joint_seed.shape == (14, 6)
+        reachable = torch.ones((14, 3), dtype=torch.bool)
+        reachable[7, 0] = False
+        reachable[8, 2] = False
+        return reachable, None
+
+    robot = SimpleNamespace(
+        get_link_pose=lambda name: bases, compute_batch_ik=compute_ik
+    )
+    semantics = ObjectSemantics(
+        affordance=AntipodalAffordance(), geometry={}, entity_id="cup"
+    )
+    pickup = CupPickup(robot, semantics)
+    cups = torch.eye(4).repeat(2, 1, 1)
+    cups[0, :2, :2] = torch.tensor([[0.0, -1.0], [1.0, 0.0]])
+    cups[1, :2, :2] = -torch.eye(2)
+    cups[:, :3, 3] = torch.tensor([[0.65, 1.0, 0.87], [0.6, -0.1, 0.87]])
+    context = SimpleNamespace(
+        scene=SimpleNamespace(entities={"cup": SimpleNamespace(pose=cups)}),
+        env_ids=torch.tensor([2, 0]),
+        robot=SimpleNamespace(qpos=torch.zeros(2, 6)),
+    )
+    arm = SimpleNamespace(control_part="left_arm", joint_ids=tuple(range(6)))
+    resource = SimpleNamespace(
+        endpoints={"motion": SimpleNamespace(runtime_target=arm)}
+    )
+    bound = SimpleNamespace(binding=SimpleNamespace(resources={"primary": resource}))
+    call = RegisteredSemanticCall(call_id=CupPickup.call_id)
+    result = pickup.lower(call, context=context, bound=bound, option_template=options)
+    grasps = result.goal.grasp_xpos
+
+    torch.testing.assert_close(grasps[:, :3, 3], cups[:, :3, 3])
+    approach = grasps[:, :3, 2]
+    pitch = torch.rad2deg(approach[:, 2].asin())
+    yaw = torch.rad2deg(torch.atan2(approach[:, 1], approach[:, 0]))
+    torch.testing.assert_close(pitch, torch.tensor([-18.66, -18.66]), atol=0.02, rtol=0)
+    torch.testing.assert_close(yaw, torch.tensor([-2.20, -39.20]), atol=0.02, rtol=0)
+    assert result.failed_preconditions == {}
+    assert result.registered_effect.held_objects[0].object_id == "cup"
+
+
 def test_cutlery_clearance_checks_interior_samples():
     from robosynchallenge.cutlery_parallel import _lanes_are_clear
 

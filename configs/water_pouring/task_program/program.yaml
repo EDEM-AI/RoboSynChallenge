@@ -11,9 +11,9 @@ program:
     steps:
       kind: invoke
       call:
-        kind: pick
-        object: cup
-        grasp: cup_grasp
+        kind: registered
+        call_id: robosyn.pick_cup
+        arguments: {}
         resources:
           primary: left_manipulator
     validators:
