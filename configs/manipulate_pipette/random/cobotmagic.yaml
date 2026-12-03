@@ -89,10 +89,10 @@ sensor:
     - 0.01
     - 0.03
     quat:
-    - 0.1949
     - 0.6797
     - -0.6797
     - -0.1949
+    - 0.1949
 - sensor_type: Camera
   uid: cam_left_wrist
   width: 640
@@ -110,10 +110,10 @@ sensor:
     - 0.01
     - 0.03
     quat:
-    - 0.1949
     - 0.6797
     - -0.6797
     - -0.1949
+    - 0.1949
 skill_profile:
   contract_id: cobotmagic_parallel_grippers
   profile_id: cobotmagic
