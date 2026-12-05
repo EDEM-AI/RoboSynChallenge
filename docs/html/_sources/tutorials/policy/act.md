@@ -22,6 +22,10 @@ ACT training reads a RoboSynChallenge LeRobot v3.0 dataset directly. For a singl
 lerobot_dataset/han-xudong/cobotmagic_Sim_click_bell
 ```
 
+For the downloaded local `click_bell` directory above, add
+`--gripper_action_encoding=meters` to either training command below. Omit this
+flag when passing the `click_bell` task name or its full Hub dataset ID.
+
 If you want to train on multiple datasets together (e.g., multi-task, mixed training with simulated and real data), you can use the [lerobot-edit-dataset tool](https://huggingface.co/docs/lerobot/using_dataset_tools) to merge datasets. After preparing the data, keep the dataset directory available and pass it to the training launcher.
 
 ## Write the Corresponding `train_config`
