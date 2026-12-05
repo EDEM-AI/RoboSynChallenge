@@ -26,6 +26,11 @@
             </index_of_refraction>
           </lambert>
         </technique>
+        <extra>
+          <technique profile="GOOGLEEARTH">
+            <double_sided>1</double_sided>
+          </technique>
+        </extra>
       </profile_COMMON>
     </effect>
     <effect id="Material-塑胶__2__007-effect">
@@ -46,6 +51,11 @@
             </index_of_refraction>
           </lambert>
         </technique>
+        <extra>
+          <technique profile="GOOGLEEARTH">
+            <double_sided>1</double_sided>
+          </technique>
+        </extra>
       </profile_COMMON>
     </effect>
     <effect id="a0000000-0000-0000-0000-000000000000_004-effect">
@@ -66,6 +76,11 @@
             </index_of_refraction>
           </lambert>
         </technique>
+        <extra>
+          <technique profile="GOOGLEEARTH">
+            <double_sided>1</double_sided>
+          </technique>
+        </extra>
       </profile_COMMON>
     </effect>
     <effect id="Material-塑胶__2__006-effect">
@@ -86,6 +101,11 @@
             </index_of_refraction>
           </lambert>
         </technique>
+        <extra>
+          <technique profile="GOOGLEEARTH">
+            <double_sided>1</double_sided>
+          </technique>
+        </extra>
       </profile_COMMON>
     </effect>
     <effect id="Material-塑胶__1__023-effect">
@@ -103,6 +123,11 @@
             </index_of_refraction>
           </lambert>
         </technique>
+        <extra>
+          <technique profile="GOOGLEEARTH">
+            <double_sided>1</double_sided>
+          </technique>
+        </extra>
       </profile_COMMON>
     </effect>
     <effect id="Material-塑胶_003-effect">
@@ -120,6 +145,11 @@
             </index_of_refraction>
           </lambert>
         </technique>
+        <extra>
+          <technique profile="GOOGLEEARTH">
+            <double_sided>1</double_sided>
+          </technique>
+        </extra>
       </profile_COMMON>
     </effect>
     <effect id="Material-金属_001-effect">
@@ -137,6 +167,11 @@
             </index_of_refraction>
           </lambert>
         </technique>
+        <extra>
+          <technique profile="GOOGLEEARTH">
+            <double_sided>1</double_sided>
+          </technique>
+        </extra>
       </profile_COMMON>
     </effect>
   </library_effects>

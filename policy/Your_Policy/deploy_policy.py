@@ -2,6 +2,7 @@
 import numpy as np
 
 from policy.inference_timing import finish_inference, start_inference
+from policy.rollout import policy_step_done
 
 
 def encode_action(action, env):
@@ -46,7 +47,7 @@ def eval(env, model, obs):
     # Set language instruction if first call (Try to keep it unchanged)
     # implement the `set_language` function in your own policy object.
     if model.observation_window is None:
-        instruction = getattr(env, "_current_instruction", None)
+        instruction = env.get_wrapper_attr("_current_instruction")
         model.set_language(instruction)
 
     inference_times_s = []
@@ -69,9 +70,7 @@ def eval(env, model, obs):
         # if other control modes—such as relative endpose control are required, you must add an `actions` field to the `gym_config` for the specific task to utilize the action manager.
         # Please refer to https://dexforce.github.io/EmbodiChain/main/overview/gym/action_functors.html for details.
 
-        if env.get_wrapper_attr("is_task_success")():
-            break
-        if truncated.any():
+        if policy_step_done(env, terminated, truncated, info):
             break
 
         # Update observation window after each step

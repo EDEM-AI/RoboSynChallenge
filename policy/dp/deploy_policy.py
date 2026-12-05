@@ -13,6 +13,14 @@ import torch
 from lerobot.configs.policies import PreTrainedConfig
 from lerobot.policies.diffusion.modeling_diffusion import DiffusionPolicy
 from policy.inference_timing import finish_inference, start_inference
+from policy.rollout import policy_step_done
+from policy.lerobot_checkpoint import (
+    controller_action,
+    gripper_action_encoding,
+    load_processors,
+    reset_model,
+    select_action,
+)
 
 
 DEFAULT_NUM_INFERENCE_STEPS = 10
@@ -23,6 +31,7 @@ def get_model(usr_args):
     if checkpoint_path is None:
         raise ValueError("checkpoint_path must be provided in usr_args.")
 
+    encoding = gripper_action_encoding(checkpoint_path, usr_args.get("gripper_action_encoding"))
     device = usr_args.get("device", usr_args.get("pytorch_device", "cuda"))
     cli_overrides = [f"--device={device}"]
     num_inference_steps = usr_args.get("dp_num_inference_steps")
@@ -30,20 +39,11 @@ def get_model(usr_args):
         num_inference_steps = DEFAULT_NUM_INFERENCE_STEPS
     num_inference_steps = int(num_inference_steps)
     cli_overrides.append(f"--num_inference_steps={num_inference_steps}")
-    try:
-        policy = DiffusionPolicy.from_pretrained(
-            checkpoint_path,
-            cli_overrides=cli_overrides,
-        )
-    except TypeError as exc:
-        if "cli_overrides" not in str(exc):
-            raise
-        config = PreTrainedConfig.from_pretrained(
-            checkpoint_path,
-            cli_overrides=cli_overrides,
-        )
-        policy = DiffusionPolicy.from_pretrained(checkpoint_path, config=config)
+    config = PreTrainedConfig.from_pretrained(checkpoint_path, cli_overrides=cli_overrides)
+    policy = DiffusionPolicy.from_pretrained(checkpoint_path, config=config)
     policy.eval()
+    policy.checkpoint_processors = load_processors(policy.config, checkpoint_path, device)
+    policy.gripper_action_encoding = encoding
 
     image_key_map = {
         "observation.images.cam_high": "cam_high",
@@ -104,7 +104,7 @@ def eval(env, model, obs):
                 image_tensor = image_tensor / 255.0
             batch[image_key] = image_tensor
 
-        action = model.select_action(batch)
+        action = select_action(model, batch)
         if action.ndim == 1:
             action = action.unsqueeze(0)
         if action.ndim != 2:
@@ -124,26 +124,11 @@ def eval(env, model, obs):
                 raise ValueError(message)
             action = action[:, :env_action_dim]
 
-        action_tensor = action.detach().to(
-            device=env.unwrapped.device,
-            dtype=torch.float32,
-        )
+        action_tensor = controller_action(action, env, model.gripper_action_encoding)
         if runs_model_inference:
             finish_inference(started_at, inference_times_s, model.dp_device)
         final_obs, reward, terminated, truncated, info = env.step(action_tensor)
-        if env.get_wrapper_attr("is_task_success")():
-            break
-        if isinstance(truncated, torch.Tensor):
-            is_truncated = truncated.any().item()
-        elif isinstance(truncated, np.ndarray):
-            is_truncated = truncated.any()
-        else:
-            is_truncated = bool(truncated)
-        if is_truncated:
+        if policy_step_done(env, terminated, truncated, info):
             break
 
     return final_obs, info, truncated, inference_times_s
-
-
-def reset_model(model):
-    model.reset()

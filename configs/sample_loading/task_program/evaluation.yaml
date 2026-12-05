@@ -1,0 +1,16 @@
+graph:
+  roots:
+  - test_tube_upright
+  - rack_upright
+  rules:
+    test_tube_upright:
+      kind: upright
+      bindings: {pose: rigid_objects/test_tube/frame}
+      params: {maximum_tilt_degrees: 10}
+    rack_upright:
+      kind: upright
+      bindings: {pose: rigid_objects/rack/frame}
+      params: {maximum_tilt_degrees: 10}
+final_acceptance:
+- test_tube_upright
+- rack_upright

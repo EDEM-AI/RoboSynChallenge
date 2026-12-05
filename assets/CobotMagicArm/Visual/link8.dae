@@ -26,6 +26,11 @@
             </index_of_refraction>
           </lambert>
         </technique>
+        <extra>
+          <technique profile="GOOGLEEARTH">
+            <double_sided>1</double_sided>
+          </technique>
+        </extra>
       </profile_COMMON>
     </effect>
     <effect id="Material-金属_008-effect">
@@ -43,6 +48,11 @@
             </index_of_refraction>
           </lambert>
         </technique>
+        <extra>
+          <technique profile="GOOGLEEARTH">
+            <double_sided>1</double_sided>
+          </technique>
+        </extra>
       </profile_COMMON>
     </effect>
   </library_effects>

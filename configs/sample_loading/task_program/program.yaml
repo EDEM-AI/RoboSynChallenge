@@ -1,0 +1,128 @@
+program_id: sample_loading
+instruction: Pick up the test tube, hand it to the left arm, and insert it in the
+  rack.
+targets: {}
+program:
+  kind: sequence
+  items:
+  - kind: segment
+    name: pick_test_tube
+    instruction: Pick and lift the test tube with the right arm.
+    steps:
+      kind: invoke
+      call:
+        kind: pick
+        object: test_tube
+        grasp: test_tube_grasp
+        resources:
+          primary: right_manipulator
+    validators:
+    - kind: object_lifted
+      object: test_tube
+      minimum_lift: 0.02
+  - kind: segment
+    name: orient_for_handover
+    instruction: Present the held object at a reachable angle for the receiving gripper.
+    steps:
+      kind: invoke
+      call:
+        kind: registered
+        call_id: simulation.move_held_object
+        arguments:
+          target: handover_presentation
+        resources:
+          primary: right_manipulator
+  - kind: segment
+    name: hand_over_test_tube
+    instruction: Transfer the test tube to the left hand.
+    steps:
+      kind: invoke
+      call:
+        kind: registered
+        call_id: robosyn.hand_over_test_tube
+        arguments: {}
+        resources:
+          source: right_manipulator
+          destination: left_manipulator
+  - kind: segment
+    name: align_with_rack
+    instruction: Turn the test tube upright above the selected rack opening.
+    steps:
+      kind: invoke
+      call:
+        kind: registered
+        call_id: robosyn.align_for_insertion
+        arguments: {}
+        resources:
+          primary: left_loaded_manipulator
+  - kind: segment
+    name: engage_rack_guide
+    instruction: Align the held tube just above the upper opening.
+    steps:
+      kind: invoke
+      call:
+        kind: registered
+        call_id: robosyn.lower_into_receptacle
+        arguments: {}
+        resources:
+          primary: left_loaded_manipulator
+  - kind: segment
+    name: close_right_pusher
+    instruction: Close the free gripper to form the pressing surface.
+    steps:
+      kind: invoke
+      call:
+        kind: registered
+        call_id: robosyn.close_tube_pusher
+        arguments: {}
+        resources:
+          primary: right_pusher_hand
+  - kind: segment
+    name: seat_test_tube
+    instruction: Press the tube rim to seat it while the left hand guides the shaft.
+    steps:
+      kind: invoke
+      call:
+        kind: registered
+        call_id: robosyn.seat_tube_from_rim
+        arguments: {}
+        resources:
+          primary: right_manipulator
+    validators:
+    - kind: object_relative_position
+      object: test_tube
+      reference: rack
+      reference_frame: parent
+      position_offset: [0.01105, -0.0001, 0.067]
+      position_tolerance: [0.004, 0.004, 0.005]
+    - kind: object_upright
+      object: test_tube
+      maximum_tilt_degrees: 5
+  - kind: segment
+    name: place_test_tube
+    instruction: Release the seated test tube.
+    steps:
+      kind: invoke
+      call:
+        kind: registered
+        call_id: simulation.place_relative
+        arguments:
+          object: test_tube
+          reference: rack
+          relation: above
+        resources:
+          primary: left_manipulator
+  - kind: segment
+    name: retract_tube_pusher
+    instruction: Lift the right hand away from the seated test tube.
+    steps:
+      kind: invoke
+      call:
+        kind: registered
+        call_id: robosyn.retract_tube_pusher
+        arguments: {}
+        resources:
+          primary: right_manipulator
+    post:
+    - kind: wait_stable
+      entity: test_tube
