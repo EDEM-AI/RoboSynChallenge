@@ -1,9 +1,9 @@
 #!/bin/bash
 
-# Usage: ./run_task.sh <task_name> [random | clear] [extra_args...]
+# Usage: ./run_task.sh <task_name> [random | clear] [3_0 | 2_1] [extra_args...]
 # Examples:
-#   ./run_task.sh beaker_mixer_duel random
-#   ./run_task.sh pour_water_dual clear
+#   ./run_task.sh mixer_operating random 2_1
+#   ./run_task.sh water_pouring clear 3_0
 # In addition to the preset parameters in the script,
 # you can also input the following additional parameters supported by embodichain:
 # --filter_visual_rand: to disable visual randomization
@@ -45,13 +45,7 @@ EXTRA_ARGS=("$@")
 # Based on the new structure, gym_config is located in the random or clear folder under the task name
 GYM_CONFIG="configs/${TASK_NAME}/${SETTING}/gym_config.json"
 
-# action_config is usually in the task root directory, or under the corresponding setting folder
-if [ -f "configs/${TASK_NAME}/action_config.json" ]; then
-    ACTION_CONFIG="configs/${TASK_NAME}/action_config.json"
-else
-    # Fallback to check if it's placed in the random/clear folder
-    ACTION_CONFIG="configs/${TASK_NAME}/${SETTING}/action_config.json"
-fi
+ACTION_CONFIG="configs/${TASK_NAME}/action_config.json"
 
 # Check if files exist
 if [ ! -f "$GYM_CONFIG" ]; then
@@ -85,6 +79,8 @@ echo "Running command:"
 echo "${RUN_CMD[@]}"
 echo "========================================="
 
+marker=$(mktemp) || exit 1
+trap 'rm -f -- "$marker"' EXIT
 "${RUN_CMD[@]}"
 RUN_STATUS=$?
 sleep 5;
@@ -93,13 +89,19 @@ if [ $RUN_STATUS -ne 0 ]; then
     exit $RUN_STATUS
 fi
 
+for arg in "${EXTRA_ARGS[@]}"; do
+    case "$arg" in
+        --filter_dataset_saving|--filter-dataset-saving|--preview|--replay) exit 0 ;;
+    esac
+done
+
 if [ "$FORMAT" == "2_1" ]; then
     echo "========================================="
     echo -e "\033[1;36mConverting newly generated dataset to 2.1 format...\033[0m"
 
     LATEST_REL_PATH=$(python scripts/_find_latest_datasets.py "$TASK_NAME" --count 1)
 
-    if [[ "$LATEST_REL_PATH" == *"ERROR"* ]]; then
+    if [[ "$LATEST_REL_PATH" == *"ERROR"* || ! "lerobot_dataset/$LATEST_REL_PATH/meta/info.json" -nt "$marker" ]]; then
         echo -e "\033[1;31mError: Could not find generated dataset for conversion.\033[0m"
         exit 1
     else
@@ -109,7 +111,7 @@ if [ "$FORMAT" == "2_1" ]; then
         echo -e "Found New Dataset: \033[1;32m$DATASET_ID\033[0m"
 
         echo "Running conversion: scripts/convert_lerobot3.0_to_2.1.py --repo-id \"$DATASET_ID\" --root \"$DATASET_ROOT\""
-        python scripts/convert_lerobot3.0_to_2.1.py --repo-id "$DATASET_ID" --root "$DATASET_ROOT"
+        python scripts/convert_lerobot3.0_to_2.1.py --repo-id "$DATASET_ID" --root "$DATASET_ROOT" || exit $?
 
         echo -e "\033[1;32mConversion completed for: $DATASET_ID\033[0m"
 
@@ -119,5 +121,3 @@ if [ "$FORMAT" == "2_1" ]; then
         fi
     fi
 fi
-chmod 777 -R "$REPO_ROOT/lerobot_dataset/"
-

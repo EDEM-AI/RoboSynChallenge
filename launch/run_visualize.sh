@@ -52,11 +52,7 @@ EXTRA_ARGS=("$@")
 # Dynamically combine paths
 GYM_CONFIG="configs/${TASK_NAME}/${SETTING}/gym_config.json"
 
-if [ -f "configs/${TASK_NAME}/action_config.json" ]; then
-    ACTION_CONFIG="configs/${TASK_NAME}/action_config.json"
-else
-    ACTION_CONFIG="configs/${TASK_NAME}/${SETTING}/action_config.json"
-fi
+ACTION_CONFIG="configs/${TASK_NAME}/action_config.json"
 
 if [ ! -f "$GYM_CONFIG" ]; then
     echo -e "\033[1;31mError: Cannot find corresponding gym_config: $GYM_CONFIG\033[0m"

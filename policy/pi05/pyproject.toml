@@ -14,7 +14,7 @@ dependencies = [
     "flax==0.10.2",
     "fsspec[gcs]>=2024.6.0",
     "gym-aloha>=0.1.1",
-    "imageio>=2.36.1",
+    "imageio>=2.34.0",
     "jax[cuda12]==0.5.3",
     "jaxtyping==0.2.36",
     "lerobot",
@@ -37,8 +37,6 @@ dependencies = [
     "transformers==4.53.2",
     "rich>=14.0.0",
     "polars>=1.30.0",
-    "dexsim-engine==0.4.1",
-    "embodichain",
     "robosynchallenge",
 ]
 
@@ -67,6 +65,9 @@ rlds = [
 [tool.uv]
 allow-insecure-host = ["pyp.open3dv.site:2345"]
 override-dependencies = [
+    # The v2.1 policy stack uses NumPy 1.x and does not run the SDK recorder.
+    "opencv-python==4.11.0.86",
+    "opencv-python-headless==4.11.0.86",
     "ml-dtypes==0.4.1",
     "tensorstore==0.1.74",
     # EmbodiChain asks for tensorboard>=2.20.0, but the RLDS stack pins
@@ -85,9 +86,7 @@ override-dependencies = [
 openpi-client = { workspace = true }
 lerobot = { git = "https://github.com/huggingface/lerobot", rev = "0cf864870cf29f4738d3ade893e6fd13fbd7cdb5" }
 dlimp = { git = "https://github.com/kvablack/dlimp", rev = "ad72ce3a9b414db2185bc0b38461d4101a65477a" }
-embodichain = { path = "../../../EmbodiChain", editable = true }
 robosynchallenge = { path = "../..", editable = true }
-dexsim-engine = { index = "open3dv" }
 
 [[tool.uv.index]]
 name = "open3dv"

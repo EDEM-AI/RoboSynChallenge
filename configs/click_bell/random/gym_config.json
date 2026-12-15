@@ -62,7 +62,7 @@
                 "params": {
                     "entity_cfg": {"uid": "table"},
                     "random_texture_prob": 0.5,
-                    "texture_path": "assets/background_texture/100",
+                    "texture_path": "background_texture/100",
                     "base_color_range": [[0.2, 0.2, 0.2], [1.0, 1.0, 1.0]]
                 }
             },
@@ -73,7 +73,7 @@
                 "params": {
                     "entity_cfg": {"uid": "CobotMagic", "link_names": [".*"]},
                     "random_texture_prob": 0.5,
-                    "texture_path": "assets/background_texture/100",
+                    "texture_path": "background_texture/100",
                     "base_color_range": [[0.2, 0.2, 0.2], [1.0, 1.0, 1.0]]
                 }
             },
@@ -84,7 +84,7 @@
                 "params": {
                     "entity_cfg": {"uid": "default_plane"},
                     "random_texture_prob": 0.5,
-                    "texture_path": "assets/background_texture/100",
+                    "texture_path": "background_texture/100",
                     "base_color_range": [[0.2, 0.2, 0.2], [1.0, 1.0, 1.0]]
                 }
             },
@@ -95,7 +95,7 @@
                 "params": {
                     "entity_cfg": {"uid": "button", "link_names": [".*"]},
                     "random_texture_prob": 0.5,
-                    "texture_path": "assets/background_texture/100",
+                    "texture_path": "background_texture/100",
                     "base_color_range": [[0.2, 0.2, 0.2], [1.0, 1.0, 1.0]]
                 }
             },
@@ -133,93 +133,6 @@
                     "max_resample_attempts": 100,
                     "physics_update_step": 1
                 }
-            },
-            "prepare_extra_attr": {
-                "func": "prepare_extra_attr",
-                "mode": "reset",
-                "params": {
-                    "attrs": [
-                        {
-                            "name": "right_arm_base_pose",
-                            "mode": "callable",
-                            "entity_cfg": {
-                                "uid": "CobotMagic"
-                            },
-                            "func_name": "get_link_pose",
-                            "func_kwargs": {
-                                "link_name": "right_arm_base",
-                                "to_matrix": true
-                            }
-                        },
-                        {
-                            "name": "grasp_pose_object",
-                            "mode": "static",
-                            "entity_cfg": {
-                                "uid": "button"
-                            },
-                            "value": [[
-                                    [0.32243,  0.03245,  0.94604,  0.025],
-                                    [0.00706, -0.99947,  0.03188, -0.0  ],
-                                    [0.94657, -0.0036 , -0.32249,  0.0  ],
-                                    [0.0    ,  0.0    ,  0.0    ,  1.0  ]
-                            ]]
-                        },
-                        {
-                            "name": "left_arm_base_pose",
-                            "mode": "callable",
-                            "entity_cfg": {
-                                "uid": "CobotMagic"
-                            },
-                            "func_name": "get_link_pose",
-                            "func_kwargs": {
-                                "link_name": "left_arm_base",
-                                "to_matrix": true
-                            }
-                        },
-                        {
-                            "name": "button_pose",
-                            "mode": "callable",
-                            "entity_cfg": {
-                                "uid": "button"
-                            },
-                            "func_name": "get_link_pose",
-                            "func_kwargs": {
-                                "link_name": "button_base",
-                                "to_matrix": true
-                            }
-                        }
-                    ]
-                }
-            },
-            "register_info_to_env": {
-                "func": "register_info_to_env",
-                "mode": "reset",
-                "params": {
-                    "registry": [
-                        {
-                            "entity_cfg": {
-                                "uid": "button"
-                            },
-                            "attrs": ["grasp_pose_object", "button_pose"],
-                            "prefix": false
-                        },
-                        {
-                            "entity_cfg": {
-                                "uid": "CobotMagic",
-                                "control_parts": ["right_arm"]
-                            },
-                            "attrs": ["right_arm_base_pose"],
-                            "pose_register_params": {
-                                "compute_relative": "button",
-                                "compute_pose_object_to_arena": false,
-                                "to_matrix": true
-                            },
-                            "prefix": false
-                        }
-                    ],
-                    "registration": "affordance_datas",
-                    "sim_update": true
-                }
             }
         },
         "observations": {
@@ -255,67 +168,10 @@
                 }
             }
         },
-        "control_parts": ["left_arm", "left_eef", "right_arm", "right_eef"]
+        "control_parts": ["left_arm", "left_eef", "right_arm", "right_eef"],
+        "task_instruction": "Click the bell",
+        "target_control_frequency": 25
     },
-    "robot": {
-        "uid": "CobotMagic",
-        "robot_type": "CobotMagic",
-        "init_pos": [0.0, 0.0, 0.835],
-        "init_qpos": [-0.05918411, 0.08932595, 0.00076794, 0.00970403, -0.12870058, -0.21027726, -0.13548991, -0.08838347, 0.29586821,0.39285615,0.13372713,0.08686504,0.0,0.0,0.0,0.0]
-    },
-    "sensor": [
-        {
-            "sensor_type": "Camera",
-            "uid": "cam_high",
-            "width": 640,
-            "height": 480,
-            "enable_mask": false,
-            "intrinsics": [606.315186, 606.100952, 320.549316, 245.877106],
-            "extrinsics": {
-                "eye": [
-                    0.257046,
-                    0.049382,
-                    1.459689
-                ],
-                "target": [
-                    0.599275,
-                    0.044517,
-                    0.520085
-                ],
-                "up": [
-                    0.939547,
-                    -0.010356,
-                    0.342262
-                ]
-            }
-        },
-        {
-            "sensor_type": "Camera",
-            "uid": "cam_right_wrist",
-            "width": 640,
-            "height": 480,
-            "enable_mask": false,
-            "intrinsics": [603.117004394531, 602.418640136719, 326.727478027344, 251.933990478516],
-            "extrinsics": {
-                "parent": "right_link6",
-                "pos": [-0.12, 0.01, 0.03],
-                "quat": [0.1949, 0.6797, -0.6797, -0.1949]
-            }
-        },
-        {
-            "sensor_type": "Camera",
-            "uid": "cam_left_wrist",
-            "width": 640,
-            "height": 480,
-            "enable_mask": false,
-            "intrinsics": [603.117004394531, 602.418640136719, 326.727478027344, 251.933990478516],
-            "extrinsics": {
-                "parent": "left_link6",
-                "pos": [-0.12, 0.01, 0.03],
-                "quat": [0.1949, 0.6797, -0.6797, -0.1949]
-            }
-        }
-    ],
     "light": {
         "direct": [
             {
@@ -341,11 +197,13 @@
                     "roughness": 1.0
                 }
             },
-            "attrs" : {
-                "mass": 10.0,
-                "static_friction": 0.95,
-                "dynamic_friction": 0.9,
-                "restitution": 0.01
+            "attrs": {
+                "mass_props": {"mass": 10.0},
+                "material_props": {
+                    "static_friction": 0.95,
+                    "dynamic_friction": 0.9,
+                    "restitution": 0.01
+                }
             },
             "body_scale": [1, 1, 1],
             "body_type": "kinematic",
@@ -365,10 +223,12 @@
                 }
             },
             "attrs": {
-                "mass": 10.0,
-                "static_friction": 0.95,
-                "dynamic_friction": 0.9,
-                "restitution": 0.01
+                "mass_props": {"mass": 10.0},
+                "material_props": {
+                    "static_friction": 0.95,
+                    "dynamic_friction": 0.9,
+                    "restitution": 0.01
+                }
             },
             "body_scale": [1, 1, 1],
             "body_type": "kinematic",
@@ -388,10 +248,12 @@
                 }
             },
             "attrs": {
-                "mass": 10.0,
-                "static_friction": 0.95,
-                "dynamic_friction": 0.9,
-                "restitution": 0.01
+                "mass_props": {"mass": 10.0},
+                "material_props": {
+                    "static_friction": 0.95,
+                    "dynamic_friction": 0.9,
+                    "restitution": 0.01
+                }
             },
             "body_scale": [1, 1, 1],
             "body_type": "kinematic",
@@ -411,10 +273,12 @@
                 }
             },
             "attrs": {
-                "mass": 10.0,
-                "static_friction": 0.95,
-                "dynamic_friction": 0.9,
-                "restitution": 0.01
+                "mass_props": {"mass": 10.0},
+                "material_props": {
+                    "static_friction": 0.95,
+                    "dynamic_friction": 0.9,
+                    "restitution": 0.01
+                }
             },
             "body_scale": [1, 1, 1],
             "body_type": "kinematic",
@@ -425,62 +289,78 @@
     "articulation": [
         {
             "uid": "button",
-            "fpath": "assets/button/button.urdf",
+            "fpath": "../../../assets/button/button.urdf",
             "init_pos": [0.7, 0.3, 0.83],
             "init_rot": [0, 0, 0],
             "attrs": {
-                "mass": 0.01,
-                "dynamic_friction": 0.5,
-                "static_friction": 0.5
+                "rigid_props": {"sleep_threshold": 0.001, "max_linear_velocity": 100.0, "max_angular_velocity": 100.0},
+                "mass_props": {"mass": 0.01},
+                "material_props": {
+                    "restitution": 0.0,
+                    "static_friction": 0.5,
+                    "dynamic_friction": 0.5
+                }
             },
-            "drive_pros": {
+            "joint_drive_props": {
                 "drive_type": "force",
                 "stiffness": 100.0,
                 "damping": 30.0,
                 "max_effort": 200.0,
                 "max_velocity": 2.0
-            }
+            },
+            "asset_physics_mode": "overlay"
         }
     ],
     "rigid_object": [
         {
-            "uid":"distractor_0",
+            "uid": "distractor_0",
             "shape": {
                 "shape_type": "Mesh",
-                "fpath": "robosynchallenge/Distractor/PaperCup/paper_cup.ply",
+                "fpath": "../../../robosynchallenge/Distractor/PaperCup/paper_cup.ply",
                 "compute_uv": true
             },
-            "attrs" : {
-                "mass": 0.01,
-                "contact_offset": 0.003,
-                "rest_offset": 0.001,
-                "restitution": 0.01,
-                "max_depenetration_velocity": 1e1,
-                "min_position_iters": 32,
-                "min_velocity_iters": 8
+            "attrs": {
+                "mass_props": {"mass": 0.01},
+                "material_props": {"restitution": 0.01, "static_friction": 0.5, "dynamic_friction": 0.5},
+                "collision_props": {
+                    "contact_offset": 0.003,
+                    "rest_offset": 0.001
+                },
+                "rigid_props": {
+                    "sleep_threshold": 0.001, "max_linear_velocity": 100.0, "max_angular_velocity": 100.0,
+                    "max_depenetration_velocity": 10.0,
+                    "min_position_iters": 32,
+                    "min_velocity_iters": 8
+                }
             },
             "init_pos": [0.5, 0.0, -20.0],
-            "body_scale":[0.85, 0.85, 0.85]
+            "body_scale": [0.85, 0.85, 0.85]
         },
         {
-            "uid":"distractor_1",
+            "uid": "distractor_1",
             "shape": {
                 "shape_type": "Mesh",
-                "fpath": "robosynchallenge/Distractor/PaperCup/paper_cup.ply",
+                "fpath": "../../../robosynchallenge/Distractor/PaperCup/paper_cup.ply",
                 "compute_uv": true
             },
-            "attrs" : {
-                "mass": 0.01,
-                "contact_offset": 0.003,
-                "rest_offset": 0.001,
-                "restitution": 0.01,
-                "max_depenetration_velocity": 1e1,
-                "min_position_iters": 32,
-                "min_velocity_iters": 8
+            "attrs": {
+                "mass_props": {"mass": 0.01},
+                "material_props": {"restitution": 0.01, "static_friction": 0.5, "dynamic_friction": 0.5},
+                "collision_props": {
+                    "contact_offset": 0.003,
+                    "rest_offset": 0.001
+                },
+                "rigid_props": {
+                    "sleep_threshold": 0.001, "max_linear_velocity": 100.0, "max_angular_velocity": 100.0,
+                    "max_depenetration_velocity": 10.0,
+                    "min_position_iters": 32,
+                    "min_velocity_iters": 8
+                }
             },
             "init_pos": [0.5, 0.0, -20.0],
-            "body_scale":[0.9, 0.9, 0.9]
+            "body_scale": [0.9, 0.9, 0.9]
         }
-
-    ]
+    ],
+    "physics": "default",
+    "embodiment": {"component": "../cobotmagic.yaml"}
 }

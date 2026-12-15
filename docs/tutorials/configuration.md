@@ -1,6 +1,6 @@
 # Configuration Tutorial
 
-All configuration files are stored in the `configs` folder and follow the standard json format. Each task contains its own configuration folder, which includes `action_config.json` and `gym_config.json`. For a more detailed guide on writing configurations to implement a task env, please refer to [EmbodiChain Data Generation](https://dexforce.github.io/EmbodiChain/main/tutorial/data_generation.html#). Only a brief introduction is provided here.
+All configuration files are stored in the `configs` folder. Each task contains its own configuration folder, which includes `action_config.json`, `program.yaml`, `execution_policy.yaml` and a `gym_config.json` for each setting. For a more detailed guide on writing configurations to implement a task env, please refer to [EmbodiChain Data Generation](https://dexforce.github.io/EmbodiChain/main/tutorial/data_generation.html#). Only a brief introduction is provided here.
 
 ---
 
@@ -10,20 +10,22 @@ All configuration files are stored in the `configs` folder and follow the standa
 
 ```json
 {
-    "id": "BeakerMixer-v0",
+    "id": "MixerOperating",
     "max_episodes": 100,
-    "max_episode_steps": 500
+    "max_episode_steps": 1500,
+    "eval_max_steps": 500
 }
 ```
 
 | Field          | Type | Required | Description                                                                                                                                               |
 |----------------|------|----------|-----------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `id`  | string  | ✅        | The ID here must be exactly the same as the registered environment name, for example `@register_env("BeakerMixer-v0")` in the `RoboSynChallenge/robsynchallenge/tasks/beaker_mixer/beaker_mixer.py`                                                                                                           |
+| `id`  | string  | ✅        | The ID here must be exactly the same as the registered environment name, for example `@register_env("MixerOperating")` in the `RoboSynChallenge/robosynchallenge/tasks/mixer_operating/mixer_operating.py`                                                                                                           |
 | `max_episodes`  | int  | ✅        | Number of **successful episodes** to collect.                                                                                                             |
-| `max_episode_steps` | int  | ✅        | Maximum step supported by the environment.                                            |
+| `max_episode_steps` | int  | ✅        | Maximum number of steps for collection and replay. |
+| `eval_max_steps` | int | Optional | Original competition budget for policy evaluation. Defaults to `max_episode_steps`. |
 
 ### 🧠 Domain Randomization
-Configure task variation for better generalization. Most event functors can be found in detail in: 👉 [EmbodiChain Randomization Docs](https://dexforce.github.io/EmbodiChain/main/api_reference/embodichain/embodichain.lab.gym.envs.managers.html#module-embodichain.lab.gym.envs.managers.randomization).
+The example below uses `env.events` from `configs/mixer_operating/random/gym_config.json`. Most event functors can be found in detail in: 👉 [EmbodiChain Randomization Docs](https://dexforce.github.io/EmbodiChain/main/api_reference/embodichain/embodichain.lab.gym.envs.managers.html#module-embodichain.lab.gym.envs.managers.randomization).
 
 ```json
 {
@@ -52,8 +54,9 @@ Configure task variation for better generalization. Most event functors can be f
     "mode": "reset",
     "params": {
         "entity_cfg": {"uid": "cam_high"},
-        "pos_range": [[0.0, -0.02, 0.0], [0.02, 0.02, 0.02]],
-        "euler_range": [[-0.175, -0.175, -0.175], [0.175, 0.175, 0.175]]
+        "eye_range": [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]],
+        "target_range": [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]],
+        "up_range": [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]
     }
 },
 "random_robot_init_eef_pose": {
@@ -84,7 +87,7 @@ Configure task variation for better generalization. Most event functors can be f
     "params": {
         "entity_cfg": {"uid": "table"},
         "random_texture_prob": 0.5,
-        "texture_path": "/root/workspace/RoboSynChallenge/assets/background_texture/100",
+        "texture_path": "background_texture/100",
         "base_color_range": [[0.2, 0.2, 0.2], [1.0, 1.0, 1.0]]
     }
 },
@@ -95,7 +98,7 @@ Configure task variation for better generalization. Most event functors can be f
     "params": {
         "entity_cfg": {"uid": "CobotMagic", "link_names": [".*"]},
         "random_texture_prob": 0.5,
-        "texture_path": "/root/workspace/RoboSynChallenge/assets/background_texture/100",
+        "texture_path": "background_texture/100",
         "base_color_range": [[0.2, 0.2, 0.2], [1.0, 1.0, 1.0]]
     }
 },
@@ -106,7 +109,7 @@ Configure task variation for better generalization. Most event functors can be f
     "params": {
         "entity_cfg": {"uid": "default_plane"},
         "random_texture_prob": 0.5,
-        "texture_path": "/root/workspace/RoboSynChallenge/assets/background_texture/100",
+        "texture_path": "background_texture/100",
         "base_color_range": [[0.2, 0.2, 0.2], [1.0, 1.0, 1.0]]
     }
 },
@@ -121,7 +124,7 @@ Configure task variation for better generalization. Most event functors can be f
             "ior": 1.47,
             "roughness": 0.005,
             "metallic": 0.0,
-            "material_type": "BSDF"
+            "preset": "GlassClearSurface"
         }
     }
 },
@@ -132,7 +135,7 @@ Configure task variation for better generalization. Most event functors can be f
     "params": {
         "entity_cfg": {"uid": "beaker_mixer"},
         "random_texture_prob": 0.5,
-        "texture_path": "/root/workspace/RoboSynChallenge/assets/background_texture/100",
+        "texture_path": "background_texture/100",
         "base_color_range": [[0.2, 0.2, 0.2], [1.0, 1.0, 1.0]]
     }
 },
@@ -166,11 +169,11 @@ Configure task variation for better generalization. Most event functors can be f
             {"uid": "distractor_0"},
             {"uid": "distractor_1"}
         ],
-        "library_index_path": "/root/workspace/RoboSynChallenge/robosynchallenge/Distractor/ASSET_INDEX.json",
+        "library_index_path": "robosynchallenge/Distractor/ASSET_INDEX.json",
         "categories": ["PaperCup", "fork", "spoon"],
         "position_ranges": [
-            [[0.4, -0.35, 0.89], [1.0, 0.35, 0.92]],
-            [[0.4, -0.35, 0.89], [1.0, 0.35, 0.92]]
+            [[0.30, -0.45, 0.89], [0.44, -0.30, 0.92]],
+            [[0.86, 0.25, 0.89], [1.02, 0.40, 0.92]]
         ],
         "appear_probs": [1.0, 1.0],
         "z_rotation_ranges": [
@@ -179,7 +182,7 @@ Configure task variation for better generalization. Most event functors can be f
         ],
         "hide_position": [0.0, 0.0, -10.0],
         "avoid_uids": ["beaker", "beaker_mixer"],
-        "min_distance_to_avoid": 0.4,
+        "min_distance_to_avoid": 1.5,
         "max_resample_attempts": 100,
         "physics_update_step": 1
     }
@@ -188,6 +191,8 @@ Configure task variation for better generalization. Most event functors can be f
 ```
 
 ### 📷 Camera Configuration
+
+The `embodiment.component` field in `gym_config.json` selects the robot and camera configuration in `cobotmagic.yaml`. The example shows only the three cameras. Keep the contact sensor in the same list.
 Camera configuration can be found in detail in: 👉 [EmbodiChain Camera Docs](https://dexforce.github.io/EmbodiChain/main/api_reference/embodichain/embodichain.lab.sim.sensors.html#embodichain.lab.sim.sensors.Camera).
 ```json
 {
@@ -227,7 +232,7 @@ Camera configuration can be found in detail in: 👉 [EmbodiChain Camera Docs](h
         "extrinsics": {
             "parent": "right_link6",
             "pos": [-0.12, 0.01, 0.03],
-            "quat": [0.1949, 0.6797, -0.6797, -0.1949]
+            "quat": [0.6797, -0.6797, -0.1949, 0.1949]
         }
     },
     {
@@ -240,7 +245,7 @@ Camera configuration can be found in detail in: 👉 [EmbodiChain Camera Docs](h
         "extrinsics": {
             "parent": "left_link6",
             "pos": [-0.12, 0.01, 0.03],
-            "quat": [0.1949, 0.6797, -0.6797, -0.1949]
+            "quat": [0.6797, -0.6797, -0.1949, 0.1949]
         }
     }
 ]
@@ -258,7 +263,7 @@ Dataset configuration can be found in detail in: 👉 [EmbodiChain Data Recorder
         "func": "LeRobotRecorder",
         "mode": "save",
         "params": {
-            "save_path": "/root/workspace/RoboSynChallenge/lerobot_dataset/beaker_mixer_dual",
+            "save_path": "lerobot_dataset/mixer_operating",
             "robot_meta": {
                 "robot_type": "CobotMagic",
                 "control_freq": 25,
@@ -269,7 +274,7 @@ Dataset configuration can be found in detail in: 👉 [EmbodiChain Data Recorder
             },
             "extra": {
                 "scene_type": "Sim",
-                "task_description": "beaker_mixer_dual",
+                "task_description": "mixer_operating",
                 "data_type": "sim"
             },
             "use_videos": true
@@ -280,165 +285,4 @@ Dataset configuration can be found in detail in: 👉 [EmbodiChain Data Recorder
 ```
 ## 🔧 Action Configuration
 
-All action logic is stored in `action_config.json`. This file adopts Directed Graph (DiGraph) to describe the complete dual-arm robot task workflow, covering action space definition, key pose generation, trajectory planning, multi-component timing constraints and debug switches.
-
-There are 5 top-level core fields in the config file:
-- `scope`: Define control modules, action dimensions and initialization rules for arms and grippers
-- `node`: Graph nodes, generate critical poses including initial joint status, pre-grasp pose, target grasp pose and IK solved joint angles
-- `edge`: Directed edges, plan smooth motion trajectories between two nodes with adjustable motion steps
-- `sync`: Synchronization dependency rules to control execution order between robot arms and grippers
-- `misc`: Auxiliary switches for visualization and trajectory smoothing
-
----
-
-## 1. Scope Definition
-Four independent control modules are declared: right arm, left arm, left end-effector, right end-effector. Each module defines action dimension and initialization strategy.
-
-```json
-{
-    "scope": {
-        "right_arm": {
-            "type": "DiGraph",
-            "dim": [6],
-            "init": {
-                "method": "current_qpos",
-                "init_node_name": "right_arm_init_qpos"
-            },
-            "dtype": "float32"
-        },
-        "left_arm": {},
-        "left_eef": {},
-        "right_eef": {}
-    }
-}
-```
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `type` | string | Fixed as `DiGraph`, all motion modules use directed graph structure |
-| `dim` | list[int] | Action dimension: 6 DoF for each robotic arm, 1 dimension for gripper open/close control |
-| `init.method` | string | `current_qpos`: read real-time joint angles as initial state; `given_qpos`: use fixed preset value |
-| `dtype` | string | Uniformly set to `float32` for all pose and joint calculations |
-
- The left arm follows the same structure as the right arm. For grippers, set `dim: [1]` and use `given_qpos: [1]` to keep gripper open by default. Other modules can be configured by analogy.
-
-## 2. Graph Node Definition
-Each node stands for a key task pose, such as home pose, pre-grasp pose, grasp target pose and placement pose. The most commonly used node converts Cartesian pose to joint angles via inverse kinematics.
-
-```json
-{
-    "node": {
-        "right_arm": [
-            {
-                "bottle_grasp_qpos": {
-                    "name": "generate_affordances_from_src",
-                    "kwargs": {
-                        "affordance_infos": [
-                            {
-                                "src_key": "bottle_grasp_pose",
-                                "dst_key": "bottle_grasp_qpos",
-                                "valid_funcs_name_kwargs_proc": [
-                                    {
-                                        "name": "get_ik_ret",
-                                        "kwargs": {
-                                            "ik_func": "env.robot.compute_ik",
-                                            "qpos_seed": "env.affordance_datas['bottle_pre1_qpos']",
-                                            "control_part": "right_arm"
-                                        }
-                                    }
-                                ]
-                            }
-                        ]
-                    }
-                }
-            }
-        ]
-    }
-}
-```
-
-| Field | Description |
-|-------|-------------|
-| `src_key` | Input parameter: Cartesian pose of target object |
-| `dst_key` | Output parameter: solved joint angles of robotic arm |
-| `get_ik_ret` | Core inverse kinematics solver, convert 6D Cartesian pose to joint qpos |
-
-Pre-grasp waypoints, placement waypoints and return home waypoints reuse this node template. Only modify input `src_key` and offset parameters for different tasks.
-
-## 3. Directed Edge for Motion Trajectory
-
-Edges represent continuous robot movement between two nodes, including start node, end node and total simulation steps to adjust motion speed.
-
-```json
-{
-    "edge": {
-        "right_arm": [
-            {
-                "pre1_to_grasp": {
-                    "src": "bottle_pre1_qpos",
-                    "sink": "bottle_grasp_qpos",
-                    "duration": 24,
-                    "name": "plan_trajectory",
-                    "kwargs": {
-                        "agent_uid": "right_arm",
-                        "keypose_names": ["bottle_pre1_qpos", "bottle_grasp_qpos"]
-                    }
-                }
-            }
-        ]
-    }
-}
-```
-
-| Field | Description |
-|-------|-------------|
-| `src` / `sink` | Source start node and target sink node |
-| `duration` | Total simulation steps of this motion; larger value leads to slower movement |
-| `plan_trajectory` | Fixed interpolation function to generate smooth joint trajectories |
-
-All arm movements including lifting, pouring, placing and homing share this edge structure, just replace node names and adjust `duration`.
-
-## 4. Synchronization Timing Rules
-
-The `sync` field defines execution dependencies to avoid disordered parallel motions. A typical scenario: the gripper closes only after the robotic arm reaches the grasp pose.
-
-``` json
-{
-    "sync": {
-        "rclose0": {
-            "depend_tasks": ["pre1_to_grasp"]
-        },
-        "grasp_to_up": {
-            "depend_tasks": ["rclose0"]
-        }
-    }
-}
-```
-
-| Field | Description |
-|-------|-------------|
-| `depend_tasks` | List of motion edges that must complete before running current edge |
-
-Add similar synchronization constraints for gripper release after placement and arm homing after object release by following the same logic.
-
-## 5. Misc Auxiliary Configurations
-
-Global switches for debugging visualization and trajectory processing. Turn off all visualization options during dataset collection to reduce computation overhead.
-
-```json
-{
-    "misc": {
-        "vis_graph": false,
-        "vis_gantt": false,
-        "warpping": true
-    }
-}
-```
-
-| Field | Description |
-|-------|-------------|
-| `vis_graph` | Switch to render directed action graph for debugging |
-| `vis_gantt` | Switch to generate Gantt chart to inspect action timeline |
-| `warpping` | Trajectory smoothing module, must remain enabled |
-
-More details can be found in: 👉 [EmbodiChain Action Config Docs](https://dexforce.github.io/EmbodiChain/main/tutorial/data_generation.html#step-2-prepare-the-action-configuration)
+The task's `action_config.json` describes the scene binding, skill options and runtime services for the native EmbodiChain Task Program. The `program.yaml` file declares the ordered actions, and `execution_policy.yaml` selects the motion and recovery settings. See [Task Trajectory Implementation](task_trajectory.md) for an example.

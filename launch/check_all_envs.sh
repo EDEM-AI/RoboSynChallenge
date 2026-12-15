@@ -141,11 +141,7 @@ for TASK in "${TASKS[@]}"; do
         COUNT=$((COUNT + 1))
 
         GYM_CONFIG="configs/${TASK}/${SETTING}/gym_config.json"
-        if [ -f "configs/${TASK}/action_config.json" ]; then
-            ACTION_CONFIG="configs/${TASK}/action_config.json"
-        else
-            ACTION_CONFIG="configs/${TASK}/${SETTING}/action_config.json"
-        fi
+        ACTION_CONFIG="configs/${TASK}/action_config.json"
 
         if [ ! -f "$GYM_CONFIG" ] || [ ! -f "$ACTION_CONFIG" ]; then
             echo -e "[${COUNT}/${TOTAL}] \033[1;33mSKIP\033[0m  $TASK ($SETTING) — 配置文件缺失"

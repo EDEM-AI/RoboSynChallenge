@@ -9,15 +9,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-WORKSPACE_ROOT="$(cd "$REPO_ROOT/.." && pwd)"
-if [[ -z "${EMBODICHAIN_ROOT:-}" ]]; then
-    if [[ -d "$WORKSPACE_ROOT/EmbodiChain" ]]; then
-        EMBODICHAIN_ROOT="$WORKSPACE_ROOT/EmbodiChain"
-    else
-        EMBODICHAIN_ROOT="$WORKSPACE_ROOT/EmbodiChain"
-    fi
-fi
-VENV_DIR="${ROBOSYN_VENV_DIR:-$EMBODICHAIN_ROOT/.venv}"
+VENV_DIR="${ROBOSYN_VENV_DIR:-${VIRTUAL_ENV:-$REPO_ROOT/.venv}}"
 PYTHON_BIN="${PYTHON_BIN:-$VENV_DIR/bin/python}"
 
 POLICY_NAME=smolvla
@@ -57,7 +49,7 @@ fi
 # unmasked, then mask only the SmolVLA worker via --smolvla_cuda_visible_devices.
 unset CUDA_VISIBLE_DEVICES
 export MPLCONFIGDIR="${MPLCONFIGDIR:-$REPO_ROOT/.cache/matplotlib}"
-export PYTHONPATH="$REPO_ROOT:$REPO_ROOT/policy:$EMBODICHAIN_ROOT${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH="$REPO_ROOT:$REPO_ROOT/policy${PYTHONPATH:+:$PYTHONPATH}"
 
 echo "========================================="
 echo "  SmolVLA Policy Evaluation"

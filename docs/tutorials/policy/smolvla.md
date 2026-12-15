@@ -7,8 +7,8 @@ guide. For local installation, the recommended workspace layout is:
 
 ```bash
 RoboSynChallenge_ws/
-  EmbodiChain/
   RoboSynChallenge/
+    .venv/
 ```
 
 SmolVLA also needs LeRobot. The policy adapter supports either an installed
@@ -27,15 +27,12 @@ export SMOLVLA_PYTHON=$(which python)
 export SMOLVLA_LEROBOT_ROOT=policy/smolvla/lerobot
 ```
 
-If you only have the RoboSynChallenge repository, clone and install LeRobot from
-the SmolVLA policy folder:
+To use the simulation environment for SmolVLA, install the LeRobot extras.
 
 ```bash
 cd RoboSynChallenge
-source ../EmbodiChain/.venv/bin/activate
-
-bash policy/smolvla/setup_lerobot.sh
-export SMOLVLA_LEROBOT_ROOT=$PWD/policy/smolvla/lerobot
+source .venv/bin/activate
+uv pip install 'lerobot[smolvla]==0.4.4' --torch-backend=cu128
 export SMOLVLA_PYTHON=$(which python)
 ```
 
@@ -43,7 +40,7 @@ To use a specific LeRobot fork or revision:
 
 ```bash
 LEROBOT_REPO=https://github.com/huggingface/lerobot.git \
-LEROBOT_REF=main \
+LEROBOT_REF=v0.4.4 \
 bash policy/smolvla/setup_lerobot.sh
 ```
 
@@ -55,8 +52,8 @@ LeRobot format.
 
 ## Prepare SmolVLA Data for Training
 
-SmolVLA training reads a RoboSynChallenge LeRobot dataset directly from
-`--dataset.root`. You do not need to copy data into `policy/smolvla`.
+For `2_1` data, `finetune.sh` converts a temporary copy to v3 for LeRobot.
+Set `TMPDIR` to a disk with enough space for the copy. The original data is unchanged.
 
 For a single task, pass the task dataset directory directly:
 
@@ -134,8 +131,7 @@ gpu_id=0
 bash policy/smolvla/finetune.sh ${task_name} ${dataset_root} ${output_dir} ${gpu_id} \
   --steps=50000 \
   --batch_size=32 \
-  --num_workers=8 \
-  --persistent_workers=true
+  --num_workers=8
 ```
 
 Run finetuning in the background:
@@ -244,10 +240,8 @@ Runtime notes:
 - `--smolvla_rescale_gripper true` rescales normalized gripper outputs from
   `[0, 1]` into the environment action range. Use `auto` to infer this from
   checkpoint stats.
-- The effective episode horizon follows the task `gym_config.max_episode_steps`
-  in RoboSynChallenge. Depending on the repository version, command-line
-  `--max_steps` may be used only as a fallback when the gym config does not set
-  a timeout.
+- Policy evaluation uses `eval_max_steps` in `gym_config.json`, falling back to
+  `max_episode_steps`. The command-line `--max_steps` applies only if both are absent.
 
 ## Troubleshooting
 
@@ -262,8 +256,7 @@ export SMOLVLA_LEROBOT_ROOT=policy/smolvla/lerobot
 If `lerobot-train` is not on `PATH`, run:
 
 ```bash
-bash policy/smolvla/setup_lerobot.sh
-export SMOLVLA_LEROBOT_ROOT=$PWD/policy/smolvla/lerobot
+uv pip install 'lerobot[smolvla]==0.4.4' --torch-backend=cu128
 ```
 
 If Hugging Face downloads are slow or rate-limited:

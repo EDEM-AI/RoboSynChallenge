@@ -6,8 +6,6 @@
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-WORKSPACE_ROOT="$(cd "$REPO_ROOT/.." && pwd)"
-EMBODICHAIN_ROOT="${EMBODICHAIN_ROOT:-$WORKSPACE_ROOT/EmbodiChain}"
 VENV_DIR="$SCRIPT_DIR/.venv"
 if [[ -z "${PYTHON_BIN:-}" && -x "$VENV_DIR/bin/python" ]]; then
     PYTHON_BIN="$VENV_DIR/bin/python"
@@ -41,9 +39,6 @@ if ! command -v "$PYTHON_BIN" >/dev/null 2>&1; then
 fi
 
 export PYTHONPATH="$REPO_ROOT:$REPO_ROOT/policy${PYTHONPATH:+:$PYTHONPATH}"
-if [[ -d "$EMBODICHAIN_ROOT" ]]; then
-    export PYTHONPATH="$EMBODICHAIN_ROOT:$PYTHONPATH"
-fi
 cd "$REPO_ROOT"
 
 PYTHONWARNINGS=ignore::UserWarning \

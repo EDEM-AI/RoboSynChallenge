@@ -240,22 +240,22 @@ episode_mean_model_forward_ms
 ## run_env.py
 
 **用途**：
-用于运行 robosynchallenge 环境，支持自定义环境配置、动作配置等。
+通过 `gym_config.json` 运行任务。动作配置由任务注册时加载，路径为 `configs/<task>/action_config.json`。
 
 **使用方法**：
 - 支持命令行参数，自动加载环境配置。
 - 运行示例：
   ```bash
-  python run_env.py --env-id=YourEnvID --config=your_config.yaml
+  python -m scripts.run_env --gym_config configs/<task>/<setting>/gym_config.json
   ```
 - 具体参数可通过 `--help` 查看。
 
 **详细案例**：
 - 运行 gym 环境并指定配置：
   ```bash
-  python run_env.py --env-id=robosynchallenge-v0 --config=configs/beaker_mixer/gym_config_duel.json
+  python -m scripts.run_env --gym_config configs/click_bell/clear/gym_config.json --max_episodes 1
   ```
-- 支持自定义动作空间、观测空间等高级参数。
+- 如传入 `--action_config`，路径须与该任务注册的配置一致。
 
 
 

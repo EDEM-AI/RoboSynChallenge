@@ -34,8 +34,8 @@ def _load_runtime(args: argparse.Namespace):
 
     try:
         from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
-        from lerobot.processor import (
-            PolicyProcessorPipeline,
+        from lerobot.processor import PolicyProcessorPipeline
+        from lerobot.processor.converters import (
             batch_to_transition,
             policy_action_to_transition,
             transition_to_batch,

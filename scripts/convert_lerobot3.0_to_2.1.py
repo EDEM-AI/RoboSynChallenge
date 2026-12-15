@@ -18,6 +18,7 @@ Convert a dataset that already exists locally::
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import math
 import shutil
@@ -43,11 +44,8 @@ from lerobot.datasets.utils import (
     LEGACY_EPISODES_PATH,
     LEGACY_EPISODES_STATS_PATH,
     LEGACY_TASKS_PATH,
-    load_info,
-    load_tasks,
     serialize_dict,
     unflatten_dict,
-    write_info,
 )
 from lerobot.utils.constants import HF_LEROBOT_HOME
 from lerobot.utils.utils import init_logging
@@ -58,6 +56,26 @@ V30 = "v3.0"
 LEGACY_DATA_PATH_TEMPLATE = "data/chunk-{episode_chunk:03d}/episode_{episode_index:06d}.parquet"
 LEGACY_VIDEO_PATH_TEMPLATE = "videos/chunk-{episode_chunk:03d}/{video_key}/episode_{episode_index:06d}.mp4"
 MIN_VIDEO_DURATION = 1e-6
+
+
+# The policy datasets on main use joint positions and camera names as keys.
+def legacy_key(key: str) -> str:
+    if key == "observation.state":
+        return "observation.qpos"
+    if key.startswith("observation.images.cam_"):
+        return key.removeprefix("observation.images.") + ".color"
+    return key
+
+
+def legacy_features(features: dict) -> dict:
+    renamed = {legacy_key(key): value for key, value in features.items()}
+    if len(renamed) != len(features):
+        raise ValueError("Duplicate feature names after conversion to v2.1.")
+    return renamed
+
+
+def load_info(root: Path) -> dict:
+    return json.loads((root / "meta/info.json").read_text())
 
 
 def _sanitize_table_for_legacy_parquet(table):
@@ -162,7 +180,7 @@ def load_episode_records(root: Path) -> list[dict[str, Any]]:
 
 def convert_tasks(root: Path, new_root: Path) -> None:
     logging.info("Converting tasks parquet to legacy JSONL")
-    tasks = load_tasks(root)
+    tasks = pq.read_table(root / "meta/tasks.parquet").to_pandas()
     tasks = tasks.sort_values("task_index")
 
     out_path = new_root / LEGACY_TASKS_PATH
@@ -209,7 +227,9 @@ def convert_info(
     info["total_chunks"] = math.ceil(total_episodes / chunks_size) if total_episodes > 0 else 0
     info["total_videos"] = total_episodes * len(video_keys)
 
-    write_info(info, new_root)
+    info["features"] = legacy_features(info["features"])
+    (new_root / "meta").mkdir(parents=True, exist_ok=True)
+    (new_root / "meta/info.json").write_text(json.dumps(info, indent=4))
 
 
 def _group_episodes_by_data_file(
@@ -240,6 +260,7 @@ def convert_data(
             raise FileNotFoundError(f"Expected source parquet file not found: {source_path}")
 
         table = pq.read_table(source_path)
+        table = table.rename_columns([legacy_key(key) for key in table.column_names])
         records = sorted(records, key=lambda rec: int(rec["dataset_from_index"]))
         file_offset = int(records[0]["dataset_from_index"])
 
@@ -449,7 +470,7 @@ def convert_videos(
                 dest_chunk = episode_index // chunks_size
                 dest_path = new_root / LEGACY_VIDEO_PATH_TEMPLATE.format(
                     episode_chunk=dest_chunk,
-                    video_key=video_key,
+                    video_key=legacy_key(video_key),
                     episode_index=episode_index,
                 )
 
@@ -491,7 +512,7 @@ def convert_episodes_metadata(new_root: Path, episode_records: list[dict[str, An
                     ", ".join(none_paths[:20]),
                 )
                 stats_nested = _drop_none_values(stats_nested)
-            stats_serialized = serialize_dict(stats_nested)
+            stats_serialized = serialize_dict(legacy_features(stats_nested))
             stats_writer.write(
                 {
                     "episode_index": int(record["episode_index"]),
@@ -505,7 +526,7 @@ def copy_global_stats(root: Path, new_root: Path) -> None:
     if source_stats.exists():
         target_stats = new_root / "meta" / "stats.json"
         target_stats.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source_stats, target_stats)
+        target_stats.write_text(json.dumps(legacy_features(json.loads(source_stats.read_text())), indent=4))
 
 
 def copy_ancillary_directories(root: Path, new_root: Path) -> None:
@@ -545,12 +566,9 @@ def convert_dataset(
     backup_root = root.parent / f"{root.name}_{V30}"
     new_root = root.parent / f"{root.name}_{V21}"
 
-    if backup_root.is_dir():
-        shutil.rmtree(backup_root)
-    if new_root.is_dir():
-        shutil.rmtree(new_root)
-
-    new_root.mkdir(parents=True, exist_ok=True)
+    if backup_root.exists():
+        raise FileExistsError(backup_root)
+    new_root.mkdir(parents=True)
 
     convert_info(root, new_root, episode_records, video_keys)
     copy_global_stats(root, new_root)

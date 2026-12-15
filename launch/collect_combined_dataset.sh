@@ -28,17 +28,24 @@ MERGED_OUTPUT=$4
 shift 4
 EXTRA_ARGS=("$@")
 
-# Timestamp before running
-START_TIME=$(date +%s)
+export HF_LEROBOT_HOME="$REPO_ROOT/lerobot_dataset"
+MERGED_OUTPUT="$TASK_NAME/$MERGED_OUTPUT"
+if [[ -e "$HF_LEROBOT_HOME/$MERGED_OUTPUT" ]]; then
+    echo "Output already exists: $MERGED_OUTPUT" >&2
+    exit 1
+fi
+mkdir -p "$HF_LEROBOT_HOME"
+temp=$(mktemp -d "$HF_LEROBOT_HOME/merge_XXXXXXXX")
+trap 'rm -rf -- "$temp"' EXIT
 
 echo "========================================="
 echo -e "\033[1;36mStep 1: Generating Clear Dataset: max_episodes=$CLEAR_EPISODES\033[0m"
-"$SCRIPT_DIR/run_task.sh" "$TASK_NAME" clear 2_1 --max_episodes "$CLEAR_EPISODES" "${EXTRA_ARGS[@]}"
+"$SCRIPT_DIR/run_task.sh" "$TASK_NAME" clear 3_0 --max_episodes "$CLEAR_EPISODES" "${EXTRA_ARGS[@]}"
 sleep 5;
 
 echo "========================================="
 echo -e "\033[1;36mStep 2: Generating Random Dataset: max_episodes=$RANDOM_EPISODES\033[0m"
-"$SCRIPT_DIR/run_task.sh" "$TASK_NAME" random 2_1 --max_episodes "$RANDOM_EPISODES" "${EXTRA_ARGS[@]}"
+"$SCRIPT_DIR/run_task.sh" "$TASK_NAME" random 3_0 --max_episodes "$RANDOM_EPISODES" "${EXTRA_ARGS[@]}"
 sleep 5;
 
 echo "========================================="
@@ -62,14 +69,39 @@ echo "========================================="
 echo -e "\033[1;36mStep 4: Merging datasets\033[0m"
 echo "========================================="
 
-# Attempt to use lerobot array parsing format
-REPO_IDS="['$DATASET_1', '$DATASET_2']"
-MERGED_OUTPUT="$TASK_NAME"/"$MERGED_OUTPUT"
+for dataset in "$DATASET_1" "$DATASET_2"; do
+    if [[ ! "$HF_LEROBOT_HOME/$dataset/meta/info.json" -nt "$temp" ]]; then
+        echo "Expected two new recordings." >&2
+        exit 1
+    fi
+done
 
-export HF_LEROBOT_HOME=/root/workspace/RoboSynChallenge/lerobot_dataset/
+# LeRobot needs matching features. Keep random-only poses in the source recording.
+EXTRA_POSES=$(python - "$DATASET_1" "$DATASET_2" <<'PYTHON'
+import json, os, sys
+from pathlib import Path
+
+root = Path(os.environ["HF_LEROBOT_HOME"])
+clear, random = [json.loads((root / name / "meta/info.json").read_text())["features"] for name in sys.argv[1:]]
+print(json.dumps(sorted(k for k in random.keys() - clear.keys() if k.endswith("_pose"))))
+PYTHON
+)
+RANDOM_SOURCE="$DATASET_2"
+if [[ "$EXTRA_POSES" != "[]" ]]; then
+    RANDOM_SOURCE="${temp##*/}/random"
+    lerobot-edit-dataset --repo_id "$DATASET_2" --new_repo_id "$RANDOM_SOURCE" --push_to_hub false \
+        --operation.type remove_feature --operation.feature_names "$EXTRA_POSES"
+fi
+
+REPO_IDS="['$DATASET_1', '$RANDOM_SOURCE']"
 echo -e "Running: \033[1;35mlerobot-edit-dataset --repo_id \"$MERGED_OUTPUT\" --push_to_hub false --operation.type merge --operation.repo_ids \"$REPO_IDS\"\033[0m"
 
 lerobot-edit-dataset --repo_id "$MERGED_OUTPUT" --push_to_hub false --operation.type merge --operation.repo_ids "$REPO_IDS"
 
+# The installed LeRobot CLI merges v3.0 datasets. Keep the original v2.1 outputs.
+for dataset in "$DATASET_1" "$DATASET_2" "$MERGED_OUTPUT"; do
+    python scripts/convert_lerobot3.0_to_2.1.py --repo-id "$dataset" --root "$HF_LEROBOT_HOME"
+    rm -r -- "$HF_LEROBOT_HOME/${dataset}_v3.0"
+done
+
 echo -e "\n\033[1;32mSuccessfully merged into: $MERGED_OUTPUT\033[0m"
-chmod 777 -R "$REPO_ROOT/lerobot_dataset/"

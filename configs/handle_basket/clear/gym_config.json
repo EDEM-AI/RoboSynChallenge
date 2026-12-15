@@ -1,7 +1,7 @@
 {
   "id": "HandleBasket",
   "max_episodes": 100,
-  "max_episode_steps": 500,
+  "max_episode_steps": 1500,
   "env": {
     "events": {
       "init_milk_pose": {
@@ -73,153 +73,6 @@
           "relative_position": false,
           "relative_rotation": true
         }
-      },
-      "prepare_extra_attr": {
-        "func": "prepare_extra_attr",
-        "mode": "reset",
-        "params": {
-          "attrs": [
-            {
-              "name": "grasp_pose_object",
-              "mode": "static",
-              "entity_cfg": {
-                "uid": "milk"
-              },
-              "value": [
-                [
-                  [
-                    0.0,
-                    0.0,
-                    1.0,
-                    0.02
-                  ],
-                  [
-                    0.0,
-                    -1.0,
-                    0.0,
-                    0.0
-                  ],
-                  [
-                    1.0,
-                    0.0,
-                    0.0,
-                    0.03
-                  ],
-                  [
-                    0.0,
-                    0.0,
-                    0.0,
-                    1.0
-                  ]
-                ]
-              ]
-            },
-            {
-              "name": "milk_grasp_offset",
-              "mode": "static",
-              "entity_cfg": {
-                "uid": "milk"
-              },
-              "value": 0.025
-            },
-            {
-              "name": "basket_grasp_offset",
-              "mode": "static",
-              "entity_cfg": {
-                "uid": "basket"
-              },
-              "value": 0.015
-            },
-            {
-              "name": "left_arm_base_pose",
-              "mode": "callable",
-              "entity_cfg": {
-                "uid": "CobotMagic"
-              },
-              "func_name": "get_link_pose",
-              "func_kwargs": {
-                "link_name": "left_arm_base",
-                "to_matrix": true
-              }
-            },
-            {
-              "name": "right_arm_base_pose",
-              "mode": "callable",
-              "entity_cfg": {
-                "uid": "CobotMagic"
-              },
-              "func_name": "get_link_pose",
-              "func_kwargs": {
-                "link_name": "right_arm_base",
-                "to_matrix": true
-              }
-            }
-          ]
-        }
-      },
-      "register_info_to_env": {
-        "func": "register_info_to_env",
-        "mode": "reset",
-        "params": {
-          "registry": [
-            {
-              "entity_cfg": {
-                "uid": "milk"
-              },
-              "pose_register_params": {
-                "compute_relative": false,
-                "compute_pose_object_to_arena": true,
-                "to_matrix": true
-              }
-            },
-            {
-              "entity_cfg": {
-                "uid": "basket"
-              },
-              "pose_register_params": {
-                "compute_relative": false,
-                "compute_pose_object_to_arena": true,
-                "to_matrix": true
-              }
-            },
-            {
-              "entity_cfg": {
-                "uid": "CobotMagic",
-                "control_parts": [
-                  "left_arm"
-                ]
-              },
-              "attrs": [
-                "left_arm_base_pose"
-              ],
-              "pose_register_params": {
-                "compute_relative": "milk",
-                "compute_pose_object_to_arena": false,
-                "to_matrix": true
-              },
-              "prefix": false
-            },
-            {
-              "entity_cfg": {
-                "uid": "CobotMagic",
-                "control_parts": [
-                  "right_arm"
-                ]
-              },
-              "attrs": [
-                "right_arm_base_pose"
-              ],
-              "pose_register_params": {
-                "compute_relative": "basket",
-                "compute_pose_object_to_arena": false,
-                "to_matrix": true
-              },
-              "prefix": false
-            }
-          ],
-          "registration": "affordance_datas",
-          "sim_update": true
-        }
       }
     },
     "observations": {
@@ -268,121 +121,10 @@
       "left_eef",
       "right_arm",
       "right_eef"
-    ]
-  },
-  "robot": {
-    "uid": "CobotMagic",
-    "robot_type": "CobotMagic",
-    "init_pos": [
-      0.0,
-      0.0,
-      0.835
     ],
-    "init_qpos": [
-      -0.05918411,
-      0.08932595,
-      0.00076794,
-      0.00970403,
-      -0.12870058,
-      -0.21027726,
-      -0.13548991,
-      -0.08838347,
-      0.29586821,
-      0.39285615,
-      0.13372713,
-      0.08686504,
-      0.0,
-      0.0,
-      0.0,
-      0.0
-    ]
+    "task_instruction": "Pick the bottle then place it to the basket, carry the basket with the other arm.",
+    "target_control_frequency": 25
   },
-  "sensor": [
-    {
-      "sensor_type": "Camera",
-      "uid": "cam_high",
-      "width": 640,
-      "height": 480,
-      "enable_mask": false,
-      "intrinsics": [
-        606.315186,
-        606.100952,
-        320.549316,
-        245.877106
-      ],
-      "extrinsics": {
-        "eye": [
-          0.257046,
-          0.049382,
-          1.459689
-        ],
-        "target": [
-          0.599275,
-          0.044517,
-          0.520085
-        ],
-        "up": [
-          0.939547,
-          -0.010356,
-          0.342262
-        ]
-      }
-    },
-    {
-      "sensor_type": "Camera",
-      "uid": "cam_right_wrist",
-      "width": 640,
-      "height": 480,
-      "enable_mask": false,
-      "intrinsics": [
-        603.117004394531,
-        602.418640136719,
-        326.727478027344,
-        251.933990478516
-      ],
-      "extrinsics": {
-        "parent": "right_link6",
-        "pos": [
-          -0.12,
-          0.01,
-          0.03
-        ],
-        "quat": [
-          0.1949,
-          0.6797,
-          -0.6797,
-          -0.1949
-        ]
-      }
-    },
-    {
-      "sensor_type": "Camera",
-      "uid": "cam_left_wrist",
-      "width": 640,
-      "height": 480,
-      "enable_mask": false,
-      "intrinsics": [
-        603.117004394531,
-        602.418640136719,
-        326.727478027344,
-        251.933990478516
-      ],
-      "extrinsics": {
-        "parent": "left_link6",
-        "pos": [
-          -0.12,
-          0.01,
-          0.03
-        ],
-        "quat": [
-          0.1949,
-          0.6797,
-          -0.6797,
-          -0.1949
-        ]
-      }
-    }
-  ],
   "light": {
     "direct": [
       {
@@ -426,10 +168,12 @@
         }
       },
       "attrs": {
-        "mass": 10.0,
-        "static_friction": 0.95,
-        "dynamic_friction": 0.9,
-        "restitution": 0.01
+        "mass_props": {"mass": 10.0},
+        "material_props": {
+          "static_friction": 0.95,
+          "dynamic_friction": 0.9,
+          "restitution": 0.01
+        }
       },
       "body_scale": [
         1,
@@ -470,10 +214,12 @@
         }
       },
       "attrs": {
-        "mass": 10.0,
-        "static_friction": 0.95,
-        "dynamic_friction": 0.9,
-        "restitution": 0.01
+        "mass_props": {"mass": 10.0},
+        "material_props": {
+          "static_friction": 0.95,
+          "dynamic_friction": 0.9,
+          "restitution": 0.01
+        }
       },
       "body_scale": [
         1,
@@ -514,10 +260,12 @@
         }
       },
       "attrs": {
-        "mass": 10.0,
-        "static_friction": 0.95,
-        "dynamic_friction": 0.9,
-        "restitution": 0.01
+        "mass_props": {"mass": 10.0},
+        "material_props": {
+          "static_friction": 0.95,
+          "dynamic_friction": 0.9,
+          "restitution": 0.01
+        }
       },
       "body_scale": [
         1,
@@ -558,10 +306,12 @@
         }
       },
       "attrs": {
-        "mass": 10.0,
-        "static_friction": 0.95,
-        "dynamic_friction": 0.9,
-        "restitution": 0.01
+        "mass_props": {"mass": 10.0},
+        "material_props": {
+          "static_friction": 0.95,
+          "dynamic_friction": 0.9,
+          "restitution": 0.01
+        }
       },
       "body_scale": [
         1,
@@ -586,19 +336,29 @@
       "uid": "milk",
       "shape": {
         "shape_type": "Mesh",
-        "fpath": "assets/MilkBox/source/Milk_Packaging.glb",
-        "compute_uv": true
+        "fpath": "../../../assets/MilkBox/source/Milk_Packaging.glb",
+        "collision": {
+          "approximation": "convex_decomposition",
+          "max_hulls": 8
+        }
       },
       "attrs": {
-        "mass": 0.05,
-        "contact_offset": 0.003,
-        "rest_offset": 0.001,
-        "restitution": 0.01,
-        "static_friction": 2.0,
-        "dynamic_friction": 2.0,
-        "max_depenetration_velocity": 1e1,
-        "min_position_iters": 32,
-        "min_velocity_iters": 8
+        "mass_props": {"mass": 0.05},
+        "material_props": {
+          "static_friction": 2.0,
+          "dynamic_friction": 2.0,
+          "restitution": 0.01
+        },
+        "collision_props": {
+          "contact_offset": 0.003,
+          "rest_offset": 0.001
+        },
+        "rigid_props": {
+          "sleep_threshold": 0.001, "max_linear_velocity": 100.0, "max_angular_velocity": 100.0,
+          "max_depenetration_velocity": 10.0,
+          "min_position_iters": 32,
+          "min_velocity_iters": 8
+        }
       },
       "init_pos": [
         0.75,
@@ -614,14 +374,13 @@
         0,
         0,
         0
-      ],
-      "max_convex_hull_num": 8
+      ]
     },
     {
       "uid": "basket",
       "shape": {
         "shape_type": "Mesh",
-        "fpath": "assets/Basket/kago3_deform.obj",
+        "fpath": "../../../assets/Basket/kago3_deform.obj",
         "compute_uv": true,
         "visual_material": {
           "uid": "basket_mat",
@@ -633,18 +392,29 @@
           ],
           "metallic": 0.0,
           "roughness": 0.8
+        },
+        "collision": {
+          "approximation": "convex_decomposition",
+          "max_hulls": 8
         }
       },
       "attrs": {
-        "mass": 0.025,
-        "contact_offset": 0.003,
-        "rest_offset": 0.001,
-        "restitution": 0.01,
-        "static_friction": 4.0,
-        "dynamic_friction": 3.8,
-        "max_depenetration_velocity": 1e1,
-        "min_position_iters": 32,
-        "min_velocity_iters": 8
+        "mass_props": {"mass": 0.025},
+        "material_props": {
+          "static_friction": 4.0,
+          "dynamic_friction": 3.8,
+          "restitution": 0.01
+        },
+        "collision_props": {
+          "contact_offset": 0.003,
+          "rest_offset": 0.001
+        },
+        "rigid_props": {
+          "sleep_threshold": 0.001, "max_linear_velocity": 100.0, "max_angular_velocity": 100.0,
+          "max_depenetration_velocity": 10.0,
+          "min_position_iters": 32,
+          "min_velocity_iters": 8
+        }
       },
       "init_pos": [
         0.75,
@@ -660,8 +430,10 @@
         90,
         0,
         0
-      ],
-      "max_convex_hull_num": 8
+      ]
     }
-  ]
+  ],
+  "physics": "default",
+  "embodiment": {"component": "../cobotmagic.yaml"},
+  "eval_max_steps": 500
 }

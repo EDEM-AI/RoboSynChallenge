@@ -11,7 +11,7 @@ bash launch/run_task.sh {task_name} [random|clear] [3_0/2_1] [Other Extra Argume
 # Collect data for the mixer_operating task involving domain randomization and convert the data to the LeRobot 2.1 format.
 ```
 
-After data collection is completed, the collected data will be stored under `lerobot_dataset/{task_name}/`. The dataset task names are: `click_bell`, `handle_basket`, `water_pouring`, `table_rearrangement`, `items_handover`, `drawer_open_place`, `mixer_operating`, `item_assembly`, `manipulate_pipette`, `sample_loading`, and `open_pan`. For local collection, use `bash launch/run_task.sh -h` to view the tasks currently supported by the collection script.
+After data collection is completed, the collected data will be stored under `lerobot_dataset/{task_name}/`. The pre-collected datasets include `click_bell`, `handle_basket`, `water_pouring`, `table_rearrangement`, `items_handover`, `drawer_open_place`, `mixer_operating`, `item_assembly`, `manipulate_pipette`, `sample_loading`, and `open_pan`. For local collection, use `bash launch/run_task.sh -h` to view the tasks currently supported by the collection script.
 
 If you want to convert `lerobot 3.0` to the `lerobot 2.1` format manually, we have also provide ready-made conversion scripts:
 ```python
@@ -30,30 +30,22 @@ If you need to collect large amounts of data using a device like the 5060Ti, ple
 
 ## Collect simulation data with depth information
 
-To collect simulation data with depth information, you need to add the following to the camera definition section in the "sensor" field of the gym_config.json file for the corresponding task:
+To collect simulation data with depth information, set `enable_depth: true` on the required camera in the `sensor` list of the `cobotmagic.yaml` file selected by `gym_config.json`.
 
-"enable_depth": true,
-
-For example：
-
-```json
-{
-    
-    "sensor": [
-        {
-            "sensor_type": "Camera",
-            "uid": "cam_high",
-            "width": 640,
-            "height": 480,
-            "enable_mask": false,
-            "enable_depth": true, # Add this line
-            "intrinsics": [606.315186, 606.100952, 320.549316, 245.877106],
-
-}
+```yaml
+sensor:
+- sensor_type: Camera
+  uid: cam_high
+  width: 640
+  height: 480
+  enable_mask: false
+  enable_depth: true
+  # Keep the existing camera intrinsics and extrinsics.
 ```
+
 For details, please visit: [here](https://dexforce.github.io/EmbodiChain/main/tutorial/sensor.html)
 
 
 For pre-collected simulated and real datasets, see <a href="download_data.html">Download Data</a>.
 
-If you want to train on multiple datasets together (e.g., multi-task, mixed training with simulated and real data), use the [lerobot-edit-dataset tool](https://huggingface.co/docs/lerobot/using_dataset_tools) or the helper script [`launch/collect_combined_dataset.sh`](https://github.com/EDEM-AI/RoboSynChallenge/blob/main/launch/collect_combined_dataset.sh).
+Use [`launch/collect_combined_dataset.sh`](https://github.com/EDEM-AI/RoboSynChallenge/blob/main/launch/collect_combined_dataset.sh) to collect and merge clear and random episodes for one task. It merges the v3.0 recordings with [lerobot-edit-dataset](https://huggingface.co/docs/lerobot/using_dataset_tools) and converts all three datasets to v2.1. Object poses recorded only in random remain in the separate random dataset.
