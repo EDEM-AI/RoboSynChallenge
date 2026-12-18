@@ -156,7 +156,10 @@ class EpisodeVideoRecorder:
                 "not found for video recording."
             )
 
-        frame = np.asarray(frame[0, ..., :3])
+        frame = frame[0, ..., :3]
+        if isinstance(frame, torch.Tensor):
+            frame = frame.detach().cpu().numpy()
+        frame = np.asarray(frame)
         if frame.dtype != np.uint8:
             max_value = float(np.nanmax(frame)) if frame.size else 0.0
             if max_value <= 1.5:

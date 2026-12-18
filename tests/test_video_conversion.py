@@ -63,3 +63,29 @@ def test_split_episodes_between_keyframes(tmp_path):
         np.testing.assert_array_equal(video, original[offset:offset + length])
         np.testing.assert_array_equal(table["action"].to_pylist(), np.full((length, 14), episode))
         offset += length
+
+
+def test_evaluation_video_with_tensor_inputs(tmp_path, monkeypatch):
+    av = pytest.importorskip("av")
+    pytest.importorskip("gymnasium")
+    import torch
+
+    from scripts.eval_policy import EpisodeVideoRecorder
+
+    # The evaluation image can ship imageio-ffmpeg without a system ffmpeg.
+    monkeypatch.setenv("PATH", "")
+    recorder = EpisodeVideoRecorder(tmp_path, obs_keys=["cam_high", "cam_left_wrist"])
+    recorder.start_episode(0, 12)
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    frame = torch.ones((1, 48, 64, 4), device=device, requires_grad=True)
+    for _ in range(3):
+        recorder.record({"sensor": {
+            "cam_high": {"color": frame},
+            "cam_left_wrist": {"color": frame.detach().cpu().numpy()},
+        }})
+    recorder.close_episode(success=False)
+
+    with av.open(str(tmp_path / "episode_000_seed_12_fail.mp4")) as reader:
+        frames = list(reader.decode(video=0))
+    assert len(frames) == 3
+    assert all((frame.width, frame.height) == (128, 48) for frame in frames)
