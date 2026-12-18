@@ -85,12 +85,16 @@ def collect(env, target, *, recording, debug_mode=False):
 
     env.reset(options={"save_data": False})
     if not recording:
-        # With no recorder, main counts generation attempts.
+        # Exercise exactly the requested number of attempts, including rejects.
+        rejected = 0
         for index in range(target):
-            generate_function(
+            if not generate_function(
                 env, time_id=index, max_attempts=1,
                 reset_before=False, debug_mode=debug_mode,
-            )
+            ):
+                rejected += 1
+        if rejected:
+            raise RuntimeError(f"Expert rejected {rejected}/{target} generation attempts")
         return
 
     saved = 0
