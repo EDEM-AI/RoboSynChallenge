@@ -21,6 +21,24 @@ def _parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def _load_policy(policy_class, checkpoint_dir: str, device: str):
+    # Published checkpoints include a null field rejected by LeRobot 0.4.4.
+    # Keep non-null revisions and every other config validation intact.
+    import draccus
+    from lerobot.configs.policies import PreTrainedConfig
+
+    config = json.loads((Path(checkpoint_dir) / "config.json").read_text())
+    if config.get("pretrained_revision") is None and (
+        "pretrained_revision" not in policy_class.config_class.__dataclass_fields__
+    ):
+        config.pop("pretrained_revision", None)
+    config["device"] = device
+    parsed = draccus.decode(PreTrainedConfig, config)
+    if not isinstance(parsed, policy_class.config_class):
+        raise ValueError(f"Expected SmolVLA checkpoint in {checkpoint_dir}")
+    return policy_class.from_pretrained(checkpoint_dir, config=parsed)
+
+
 def _load_runtime(args: argparse.Namespace):
     if args.lerobot_root:
         lerobot_src = Path(args.lerobot_root).expanduser().resolve() / "src"
@@ -48,7 +66,7 @@ def _load_runtime(args: argparse.Namespace):
         ) from exc
 
     checkpoint_dir = str(Path(args.checkpoint_dir).resolve())
-    policy = SmolVLAPolicy.from_pretrained(checkpoint_dir)
+    policy = _load_policy(SmolVLAPolicy, checkpoint_dir, args.device)
     policy.to(args.device)
     policy.eval()
 
