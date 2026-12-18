@@ -109,9 +109,45 @@ def collect(env, target, *, recording, debug_mode=False):
             print(f"Saved successful episodes: {saved}/{target}", flush=True)
 
 
+def run_replay(argv):
+    """Keep native replay on the SDK CLI, including fluid sidecar handling."""
+    import torch
+    from embodichain.lab.scripts import run_task
+
+    parser = run_task._create_parser()
+    args = parser.parse_args(argv)
+    if not args.replay_trajectory or args.preview or args.record_fluid_state:
+        return run_task.cli(argv)
+
+    # As in the SDK, replay files must come from a trusted source.
+    data = torch.load(args.replay_trajectory, map_location="cpu", weights_only=False)
+    if not isinstance(data, dict) or "states" in data or not {"state", "action"} <= data.keys():
+        del data
+        return run_task.cli(argv)
+
+    import gymnasium as gym
+    from embodichain.lab.gym.utils import gym_utils
+    from embodichain.lab.gym.utils.registration import discover_task_packages, execute_init_hooks
+    from embodichain.lab.sim import SimulationManager
+    from robosynchallenge.replay import replay_trajectory
+
+    discover_task_packages()
+    execute_init_hooks()
+    args.filter_dataset_saving = True
+    cfg, config, action_config = gym_utils.build_env_cfg_from_args(args)
+    if cfg.num_envs != 1:
+        parser.error("Legacy replay requires --num_envs 1")
+    env = gym.make(id=config["id"], cfg=cfg, **action_config)
+    try:
+        replay_trajectory(env, data, mode=args.replay_mode)
+    finally:
+        env.unwrapped.close(exit_process=False)
+        SimulationManager.flush_cleanup_queue()
+
+
 def main():
     configure_runtime()
-    # Preview, replay and SDK-only options use the native runner unmodified.
+    # Preserve the challenge action configuration binding.
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     parser.add_argument("--action_config", "--action-config", type=Path)
     parser.add_argument("--gym_config", "--gym-config", type=Path)
@@ -124,7 +160,9 @@ def main():
 
     from embodichain.lab.scripts.run_task import cli, resolve_collection_plan
 
-    if any(flag in other for flag in ("--help", "-h", "--replay", "--preview")):
+    if "--replay" in other:
+        return run_replay(other)
+    if any(flag in other for flag in ("--help", "-h", "--preview")):
         return cli(other)
 
     parser = launcher_parser()
