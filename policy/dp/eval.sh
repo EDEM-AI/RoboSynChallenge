@@ -18,9 +18,16 @@ POLICY_NAME=dp
 TASK_NAME="${1}"
 SETTING="${2}"
 CHECKPOINT_PATH="${3}"
-GPU_ID="${4:-0}"
-
-shift 4 2>/dev/null || true
+if (( $# < 3 )); then
+    echo "Missing required policy evaluation arguments" >&2
+    exit 2
+fi
+shift 3
+GPU_ID=0
+if (( $# )) && [[ "$1" != --* ]]; then
+    GPU_ID="$1"
+    shift
+fi
 EXTRA_ARGS=("$@")
 
 export CUDA_VISIBLE_DEVICES="$GPU_ID"

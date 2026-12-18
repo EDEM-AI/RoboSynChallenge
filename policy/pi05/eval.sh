@@ -19,9 +19,16 @@ TASK_NAME="${1}"
 SETTING="${2}"
 TRAIN_CONFIG="${3}"
 MODEL_NAME="${4}"
-GPU_ID="${5}"
-
-shift 5 2>/dev/null || true
+if (( $# < 4 )); then
+    echo "Missing required policy evaluation arguments" >&2
+    exit 2
+fi
+shift 4
+GPU_ID=0
+if (( $# )) && [[ "$1" != --* ]]; then
+    GPU_ID="$1"
+    shift
+fi
 EXTRA_ARGS=("$@")
 
 export CUDA_VISIBLE_DEVICES="$GPU_ID"

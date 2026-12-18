@@ -17,9 +17,16 @@ POLICY_NAME=smolvla
 TASK_NAME="${1:?Usage: bash policy/smolvla/eval.sh <task_name> <setting> <checkpoint_path> [gpu_id] [extra_opts...]}"
 SETTING="${2:?Usage: bash policy/smolvla/eval.sh <task_name> <setting> <checkpoint_path> [gpu_id] [extra_opts...]}"
 CHECKPOINT_PATH="${3:?Usage: bash policy/smolvla/eval.sh <task_name> <setting> <checkpoint_path> [gpu_id] [extra_opts...]}"
-GPU_ID="${4:-0}"
-
-shift 4 2>/dev/null || true
+if (( $# < 3 )); then
+    echo "Missing required policy evaluation arguments" >&2
+    exit 2
+fi
+shift 3
+GPU_ID=0
+if (( $# )) && [[ "$1" != --* ]]; then
+    GPU_ID="$1"
+    shift
+fi
 EXTRA_ARGS=("$@")
 
 for i in "${!EXTRA_ARGS[@]}"; do
