@@ -28,6 +28,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any, Iterable
 
+import av
 import jsonlines
 import numpy as np
 import pyarrow.parquet as pq
@@ -35,7 +36,8 @@ import tqdm
 from huggingface_hub import snapshot_download
 
 if __package__ is None or __package__ == "":
-    sys.path.append(str(Path(__file__).resolve().parents[3]))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from robosynchallenge.video import ffmpeg_executable
 from lerobot.datasets.utils import (
     DEFAULT_CHUNK_SIZE,
     DEFAULT_DATA_PATH,
@@ -223,6 +225,8 @@ def convert_info(
     for key, ft in info["features"].items():
         if ft.get("dtype") != "video":
             ft.pop("fps", None)
+        elif "info" in ft:
+            ft["info"]["video.codec"] = "h264"
 
     info["total_chunks"] = math.ceil(total_episodes / chunks_size) if total_episodes > 0 else 0
     info["total_videos"] = total_episodes * len(video_keys)
@@ -370,6 +374,7 @@ def _extract_video_segment(
     dst: Path,
     start: float,
     end: float,
+    expected_frames: int,
 ) -> None:
     # Validate paths to prevent security issues
     _validate_video_paths(src, dst)
@@ -390,9 +395,14 @@ def _extract_video_segment(
 
     dst.parent.mkdir(parents=True, exist_ok=True)
 
-    # Build command with validated parameters
+    if expected_frames <= 0:
+        raise ValueError("Episode must contain at least one frame")
+
+    # Stream copy seeks to the previous keyframe and can include frames from
+    # adjacent episodes. Decode from the requested timestamp and stop at the
+    # exact number of data rows. Lossless encoding preserves the decoded pixels.
     cmd = [
-        "ffmpeg",
+        ffmpeg_executable(),
         "-hide_banner",
         "-loglevel",
         "error",
@@ -402,17 +412,22 @@ def _extract_video_segment(
         str(src),
         "-t",
         f"{duration:.6f}",
-        "-c",
-        "copy",
-        "-avoid_negative_ts",
-        "1",
+        "-frames:v",
+        str(expected_frames),
+        "-an",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "0",
         "-y",
         str(dst),
     ]
 
     try:
         # Use more secure subprocess call with explicit timeout
-        result = subprocess.run(
+        subprocess.run(
             cmd,
             check=True,
             timeout=300,  # 5 minute timeout
@@ -428,6 +443,13 @@ def _extract_video_segment(
         if exc.stderr:
             error_msg += f". Error: {exc.stderr.strip()}"
         raise RuntimeError(error_msg) from exc
+
+    with av.open(str(dst)) as video:
+        actual = video.streams.video[0].frames
+        if not actual:
+            actual = sum(1 for _ in video.decode(video=0))
+    if actual != expected_frames:
+        raise ValueError(f"{dst}: expected {expected_frames} frames, got {actual}")
 
 
 def convert_videos(
@@ -445,9 +467,8 @@ def convert_videos(
 
     for video_key in video_keys:
         grouped = _group_episodes_by_video_file(episode_records, video_key)
-        if len(grouped) == 0:
-            logging.info("No video metadata found for key '%s'; skipping", video_key)
-            continue
+        if sum(map(len, grouped.values())) != len(episode_records):
+            raise ValueError(f"Incomplete episode video metadata for {video_key}")
 
         for (chunk_idx, file_idx), records in tqdm.tqdm(
             grouped.items(), desc=f"convert videos ({video_key})"
@@ -474,7 +495,8 @@ def convert_videos(
                     episode_index=episode_index,
                 )
 
-                _extract_video_segment(src_path, dest_path, start=start, end=end)
+                length = int(record["dataset_to_index"]) - int(record["dataset_from_index"])
+                _extract_video_segment(src_path, dest_path, start, end, length)
 
 
 def convert_episodes_metadata(new_root: Path, episode_records: list[dict[str, Any]]) -> None:

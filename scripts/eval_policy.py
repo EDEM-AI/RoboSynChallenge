@@ -38,6 +38,7 @@ def prepend_existing_paths(paths):
 
 prepend_existing_paths([REPO_ROOT, POLICY_DIR])
 
+from robosynchallenge.video import ffmpeg_executable
 from scripts.run_env import build_config, configure_runtime, probe_expert
 
 configure_runtime()
@@ -191,7 +192,7 @@ class EpisodeVideoRecorder:
     def _start_writer(self, width, height):
         self._frame_size = (width, height)
         command = [
-            "ffmpeg",
+            ffmpeg_executable(),
             "-y",
             "-loglevel",
             "error",
