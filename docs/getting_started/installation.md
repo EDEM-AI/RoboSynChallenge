@@ -77,6 +77,10 @@ uv pip install -e . --torch-backend=cu128 --allow-insecure-host pyp.open3dv.site
 
 On Python 3.11 this installs `embodichain==0.3.3`, `dexsim-engine==0.6.0` (Python package `dexsim`) and `lerobot==0.4.4`. Follow the policy tutorials for their separate training environments.
 
+The root uv lock excludes native Windows targets. DexSim 0.6.0 requires
+NumPy 1.x on Windows, while the SDK pins OpenCV wheels that require NumPy
+2.x. Use the Linux setup above for this release.
+
 ## Runtime dependencies
 
 On minimal Ubuntu images, install `libusb-1.0-0` if importing Open3D fails

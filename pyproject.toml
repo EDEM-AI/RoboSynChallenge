@@ -37,6 +37,11 @@ robosynchallenge = "robosynchallenge:register_managers"
 [project.entry-points."embodichain.robots"]
 robosynchallenge = "robosynchallenge.robot_catalog:ROBOT_CATALOG"
 
+[tool.uv]
+# DexSim 0.6.0 requires NumPy <2 on Windows, while the SDK's OpenCV
+# wheels require NumPy >=2. Exclude this unsatisfiable split from uv locks.
+environments = ["sys_platform != 'win32'"]
+
 [tool.uv.sources]
 dexsim-engine = { index = "open3dv" }
 
