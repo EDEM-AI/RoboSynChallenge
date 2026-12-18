@@ -6,6 +6,12 @@
 Policy
 ================
 
+For released simulation checkpoints, use the ACT, DP or SmolVLA guide.
+ACT and DP use separate LeRobot environments for the v2.1 policy stack.
+Use the main simulation environment for v3.0 data collection. The π0 and
+π0.5 examples expect a checkpoint produced by the corresponding training
+recipe. A successful evaluation run can still report a failed task.
+
 .. toctree::
    :maxdepth: 1
    :caption: Policy(Train & Eval)

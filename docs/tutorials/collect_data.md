@@ -2,7 +2,7 @@
 We provide 1,000 pre-collected trajectories per task as part of the open-source release **RoboSynChallenge** Dataset. The datasets hosted on HuggingFace are available at [here](https://edem-ai.github.io/robosynchallenge.github.io/#/data).
 
 However, we still strongly recommend users to perform data collection themselves.
-```python
+```bash
 bash launch/run_task.sh {task_name} [random|clear] [3_0/2_1] [Other Extra Arguments]
 # View supported tasks and extra arguments: bash launch/run_task.sh -h
 # bash launch/run_task.sh click_bell clear 3_0
@@ -11,7 +11,23 @@ bash launch/run_task.sh {task_name} [random|clear] [3_0/2_1] [Other Extra Argume
 # Collect data for the mixer_operating task involving domain randomization and convert the data to the LeRobot 2.1 format.
 ```
 
-After data collection is completed, the collected data will be stored under `lerobot_dataset/{task_name}/`. The pre-collected datasets include `click_bell`, `handle_basket`, `water_pouring`, `table_rearrangement`, `items_handover`, `drawer_open_place`, `mixer_operating`, `item_assembly`, `manipulate_pipette`, `sample_loading`, and `open_pan`. For local collection, use `bash launch/run_task.sh -h` to view the tasks currently supported by the collection script.
+Recordings are saved under `lerobot_dataset/{task_name}/`. Local collection
+supports `clear` and `random` for these ten tasks:
+
+- `click_bell`, `handle_basket`, `water_pouring`, `table_rearrangement`, `items_handover`
+- `drawer_open_place`, `mixer_operating`, `item_assembly`, `manipulate_pipette`, `sample_loading`
+
+The published datasets also include `open_pan`. It has no local clear/random
+pair in this release. Use `bash launch/run_task.sh -h` to list the available tasks.
+
+With recording enabled, `--max_episodes` counts saved episodes and the
+collector retries rejected attempts. With `--filter_dataset_saving`, it
+counts attempts and the command exits with an error if any attempt fails.
+For a quick recording check, run:
+
+```bash
+bash launch/run_task.sh click_bell clear 3_0 --max_episodes 1 --headless
+```
 
 If you want to convert `lerobot 3.0` to the `lerobot 2.1` format manually, we have also provide ready-made conversion scripts:
 ```python

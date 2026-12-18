@@ -77,6 +77,20 @@ uv pip install -e . --torch-backend=cu128 --allow-insecure-host pyp.open3dv.site
 
 On Python 3.11 this installs `embodichain==0.3.3`, `dexsim-engine==0.6.0` (Python package `dexsim`) and `lerobot==0.4.4`. Follow the policy tutorials for their separate training environments.
 
+## Runtime dependencies
+
+On minimal Ubuntu images, install `libusb-1.0-0` if importing Open3D fails
+with a missing `libusb-1.0.so.0`. Check the actual SDK entry point before
+starting a collection job:
+
+```bash
+python -m scripts.run_env --help
+```
+
+Headless mode still requires a working CUDA driver for DexSim physics.
+The first run may download assets from `DexForceAI/embodichain_data`.
+Allow the SDK to finish checking and extracting them before going offline.
+
 ## Verify installation
 
 ### 1. Verify-Embodichain
