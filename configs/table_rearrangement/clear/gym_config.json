@@ -1,5 +1,6 @@
 {
     "id": "TableRearrangement",
+    "render_cfg": {"renderer": "rt"},
     "max_episodes": 100,
     "max_episode_steps": 1400,
     "env": {

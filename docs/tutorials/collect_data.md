@@ -29,8 +29,15 @@ For a quick recording check, run:
 bash launch/run_task.sh click_bell clear 3_0 --max_episodes 1 --headless
 ```
 
-If you want to convert `lerobot 3.0` to the `lerobot 2.1` format manually, we have also provide ready-made conversion scripts:
-```python
+The clear and random settings for `handle_basket`, `table_rearrangement` and
+`water_pouring` use the RT renderer to avoid camera and mesh initialization
+failures observed with the hybrid renderer on RTX 5090. This can change
+image appearance and collection speed. Keep the task's renderer when
+evaluating a checkpoint against the collected images.
+
+To convert an existing LeRobot v3.0 recording to v2.1, run:
+
+```bash
 python scripts/convert_lerobot3.0_to_2.1.py --repo-id {repo_id} --root /path/to/datasets
 ```
 ## 🔧 Data Collection Hardware
