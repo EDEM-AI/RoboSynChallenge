@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 import argparse, json, sys
-from copy import deepcopy
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-WORKSPACE = REPO.parent
-for root in (WORKSPACE / "EmbodiChain", REPO):
-    if root.exists() and str(root) not in sys.path: sys.path.insert(0, str(root))
+sys.path.insert(0, str(REPO))
+from scripts.run_env import build_config, probe_expert
+
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Overlay object masks from solvable resets.")
@@ -26,9 +25,6 @@ def repo_path(path):
     path = Path(path)
     return path if path.is_absolute() else REPO / path
 
-def read_json(path):
-    with open(repo_path(path), "r", encoding="utf-8") as handle: return json.load(handle)
-
 def default_foreground(config):
     result = []
     for group in ("rigid_object", "articulation"):
@@ -39,27 +35,21 @@ def default_foreground(config):
     return result
 
 def make_env(opt):
-    import robosynchallenge, gymnasium as gym  # noqa: F401
-    import embodichain.lab.gym.utils.gym_utils as gym_utils
-    from embodichain.lab.gym.utils.gym_utils import config_to_cfg, merge_args_with_gym_config
-    from embodichain.lab.sim import SimulationManagerCfg
+    import gymnasium as gym
 
-    for suffix in ("actions", "datasets", "events", "observations"):
-        module = f"robosynchallenge.managers.{suffix}"
-        if module not in gym_utils.DEFAULT_MANAGER_MODULES:
-            gym_utils.DEFAULT_MANAGER_MODULES.append(module)
+    path = repo_path(opt.gym_config)
+    binding = path.resolve().parents[1] / "action_config.json"
+    if repo_path(opt.action_config).resolve() != binding:
+        raise ValueError(f"Expected the registered action configuration {binding}")
+    cfg, config = build_config(path, dict(vars(opt), filter_visual_rand=True))
+    for sensor in cfg.sensor:
+        if sensor.uid == opt.camera:
+            sensor.enable_mask = True
+            break
+    else:
+        raise ValueError(f"Unknown camera: {opt.camera}")
+    return gym.make(config["id"], cfg=cfg), config
 
-    raw = read_json(opt.gym_config); config = deepcopy(raw)
-
-    for sensor in config.get("sensor", []) or []:
-        if sensor.get("sensor_type") in ("Camera", "StereoCamera"):
-            sensor["enable_mask"] = True
-
-    merged = merge_args_with_gym_config(opt, config); env_cfg = config_to_cfg(merged)
-
-    env_cfg.filter_visual_rand = True; env_cfg.filter_dataset_saving = True
-    env_cfg.sim_cfg = SimulationManagerCfg(headless=merged["headless"], sim_device=merged["device"], enable_rt=merged["enable_rt"], gpu_id=merged["gpu_id"], arena_space=merged["arena_space"])
-    return gym.make(id=merged["id"], cfg=env_cfg, action_config=read_json(opt.action_config)), raw
 
 def as_numpy(value):
     import torch
@@ -86,10 +76,11 @@ def main():
             if len(kept) >= target: break
             seed = opt.seed + index
             try:
-                if hasattr(base, "affordance_datas"): base.affordance_datas = {}
-                obs, _ = env.reset(seed=seed); actions = base.create_demo_action_list()
-                if actions is None or len(actions) == 0: raise RuntimeError("create_demo_action_list failed")
-                image, mask = camera_frame(obs, opt.camera); object_mask = np.isin(mask, np.asarray(user_ids, dtype=mask.dtype))
+                obs, _ = env.reset(seed=seed, options={"save_data": False})
+                image, mask = camera_frame(obs, opt.camera)
+                object_mask = np.isin(mask, np.asarray(user_ids, dtype=mask.dtype))
+                if not probe_expert(env):
+                    raise RuntimeError("The expert produced no motion command")
                 if object_mask.sum() == 0: raise RuntimeError("empty foreground mask")
             except Exception as exc:
                 failures.append({"reset_index": index, "seed": seed, "error": str(exc)}); continue

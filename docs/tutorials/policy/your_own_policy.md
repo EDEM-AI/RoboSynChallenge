@@ -115,7 +115,7 @@ setting: null
 model_name: null
 seed: 0
 max_episodes: 20
-max_steps: 1000 # Maximum environment steps per episode. Effective limit is max(deploy_config.max_steps, gym_config.max_episode_steps).
+max_steps: 1000 # Fallback when gym_config.json defines neither eval_max_steps nor max_episode_steps.
 headless: false
 pytorch_device: cuda
 filter_dataset_saving: true
@@ -129,7 +129,7 @@ eval_video_obs_key: cam_high
 
 ```
 
-Set `task_name` to one of: `click_bell`, `handle_basket`, `water_pouring`, `table_rearrangement`, `items_handover`, `drawer_open_place`, `mixer_operating`, `item_assembly`, `manipulate_pipette`, `sample_loading`, or `open_pan`.
+Set `task_name` to one of: `click_bell`, `handle_basket`, `water_pouring`, `table_rearrangement`, `items_handover`, `drawer_open_place`, `mixer_operating`, `item_assembly`, `manipulate_pipette`, or `sample_loading`.
 
 ---
 
@@ -142,8 +142,6 @@ Update the script to pass additional arguments to override default values in `de
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-WORKSPACE_ROOT="$(cd "$REPO_ROOT/.." && pwd)"
-EMBODICHAIN_ROOT="${EMBODICHAIN_ROOT:-$WORKSPACE_ROOT/EmbodiChain}"
 VENV_DIR="$SCRIPT_DIR/.venv"
 if [[ -z "${PYTHON_BIN:-}" && -x "$VENV_DIR/bin/python" ]]; then
     PYTHON_BIN="$VENV_DIR/bin/python"

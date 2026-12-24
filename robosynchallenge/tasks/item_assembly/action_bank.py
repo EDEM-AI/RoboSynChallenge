@@ -14,294 +14,336 @@
 # limitations under the License.
 # ----------------------------------------------------------------------------
 
+"""Bind tube pickup, transport and docking to the two grippers."""
+
+import math
+
 import torch
-import numpy as np
-from copy import deepcopy
-from typing import Dict, List
-from embodichain.lab.gym.envs.action_bank.configurable_action import (
-    ActionBank,
-    tag_node,
-    tag_edge,
+
+from embodichain.lab.sim.atomic_skills import (
+    GraspGoal,
+    HeldObjectPoseGoal,
+    JointPositionGoal,
+    MoveHeldObject,
+    MoveJoints,
+    PickUp,
 )
-
-from embodichain.lab.gym.utils.misc import (
-    resolve_env_params,
-    mul_linear_expand,
-    get_offset_pose_list,
-    get_changed_pose,
+from embodichain.lab.task_program.compiler.lowering import (
+    HeldObjectRelation,
+    RegisteredHeldObjectEffect,
+    RegisteredSemanticEffect,
+    RegisteredSemanticLowerer,
+    SemanticEffectKind,
+    SemanticLowering,
 )
+from embodichain.lab.task_program.language.loader import load_task_program
+from embodichain.lab.task_program.semantics import SceneObjectRef
+from embodichain.utils.math import axis_angle_to_rotation_matrix
 
-from embodichain.lab.sim.planners import (
-    MoveType,
-    PlanState,
-    MotionGenerator,
-    MotionGenCfg,
-    MotionGenOptions,
-    ToppraPlanOptions,
-    ToppraPlannerCfg,
-)
-from embodichain.utils import logger
+from ..insertion_targets import cylinder_grasp_frame
+from ..task_program_adapter import compose_task_program
 
 
-__all__ = ["ItemAssemblyActionBank"]
+def _rank_joint_paths(robot, context, arm, joints, waypoints):
+    batch, candidates, count = waypoints.shape[:3]
+    poses = waypoints.flatten(1, 2)
+    seeds = joints[:, None].expand(-1, poses.shape[1], -1)
+    valid, solutions = robot.compute_batch_ik(
+        pose=poses, joint_seed=seeds, name=arm.control_part, env_ids=context.env_ids
+    )
+    valid = valid.reshape(batch, candidates, count).all(dim=-1)
+    solutions = solutions.reshape(batch, candidates, count, -1)
+    start_cost = (solutions[:, :, 0] - joints[:, None]).square().sum(dim=-1)
+    motion_cost = solutions.diff(dim=2).square().sum(dim=(-1, -2))
+    return (start_cost + motion_cost).masked_fill(~valid, torch.inf), valid.any(dim=1)
 
 
-class ItemAssemblyActionBank(ActionBank):
+class TubePickup(RegisteredSemanticLowerer):
+    """Screen both jaw orientations at the middle of the tube."""
 
-    @staticmethod
-    @tag_node
-    @resolve_env_params
-    def generate_left_arm_aim_qpos(
-        env,
-        valid_funcs_name_kwargs_proc: List | None = None,
-    ):
+    call_id = "robosyn.pick_tube"
+    revision = "1"
+    target_descriptor = PickUp.descriptor()
+    effect_contract_kind = SemanticEffectKind.ATTACH
+    requires_unoccupied_slots = ("primary",)
 
-        left_aim_horizontal_angle = np.arctan2(
-            *(
-                (
-                    env.affordance_datas["guijiao2_pose"][:2, 3]
-                    - env.affordance_datas["left_arm_base_pose"][:2, 3]
-                )[1::-1]
-            )
+    def __init__(self, robot, semantics):
+        self.robot = robot
+        self.semantics = semantics
+
+    def lower(self, call, *, context, bound, option_template):
+        object_id = call.arguments["object"]
+        tube = context.scene.entities[object_id].pose
+        slants = tube.new_tensor(
+            ((0, 0, 0), (0.14, 0, 0), (-0.14, 0, 0), (0, 0.22, 0), (0, -0.22, 0))
         )
-        left_arm_aim_qpos = deepcopy(env.affordance_datas["left_arm_init_qpos"])
-        left_arm_aim_qpos[0] = left_aim_horizontal_angle
-        env.affordance_datas["left_arm_aim_qpos"] = left_arm_aim_qpos
-        return True
-
-    @staticmethod
-    @tag_node
-    @resolve_env_params
-    # DONE: valid & process qpos & fk
-    def generate_right_arm_aim_qpos(
-        env,
-        valid_funcs_name_kwargs_proc: list | None = None,
-    ):
-
-        right_aim_horizontal_angle = np.arctan2(
-            *(
-                (
-                    env.affordance_datas["guijiao1_pose"][:2, 3]
-                    - env.affordance_datas["right_arm_base_pose"][:2, 3]
-                )[1::-1]
-            )
+        rotations = axis_angle_to_rotation_matrix(slants)
+        flip = tube.new_tensor(((-1, 0, 0), (0, -1, 0), (0, 0, 1)))
+        rotations = torch.cat((rotations, rotations @ flip), dim=0)
+        top_down = cylinder_grasp_frame(tube[:, :3, 0])
+        grasps = tube[:, None].expand(-1, len(rotations), -1, -1).clone()
+        grasps[..., :3, :3] = top_down[:, None] @ rotations
+        pre_grasp = grasps.clone()
+        pre_grasp[..., :3, 3] -= grasps[..., :3, 2] * option_template.pre_grasp_distance
+        half_lift = grasps.clone()
+        half_lift[..., 2, 3] += option_template.lift_height / 2
+        lift = grasps.clone()
+        lift[..., 2, 3] += option_template.lift_height
+        arm = bound.binding.resources["primary"].endpoints["motion"].runtime_target
+        joints = context.robot.qpos[:, list(arm.joint_ids)]
+        cost, feasible = _rank_joint_paths(
+            self.robot, context, arm, joints,
+            torch.stack((pre_grasp, grasps, half_lift, lift), dim=2),
         )
-        right_arm_aim_qpos = deepcopy(env.affordance_datas["right_arm_init_qpos"])
-        right_arm_aim_qpos[0] = right_aim_horizontal_angle
-        env.affordance_datas["right_arm_aim_qpos"] = right_arm_aim_qpos
-        return True
-
-
-    @staticmethod
-    @tag_node
-    @resolve_env_params
-    def compute_unoffset_for_exp(env, pose_input_output_names_changes: Dict = {}):
-        env.affordance_datas["guijiao1_grasp_unoffset_matrix_object"] = np.eye(
-            4
-        )  # For the overall transform matrix calculation
-        for input_pose_name, change_params in pose_input_output_names_changes.items():
-            output_pose_name = change_params["output_pose_name"]
-            pose_changes = change_params["pose_changes"]
-            env.affordance_datas[output_pose_name] = get_changed_pose(
-                env.affordance_datas[input_pose_name], pose_changes
-            )
-
-        return True
-
-    @staticmethod
-    @tag_edge
-    @tag_node
-    # TODO: Got the dimension from the scope
-    def execute_open(env, return_action: bool = False, **kwargs):
-        if return_action:
-            duration = kwargs.get("duration", 1)
-            expand = kwargs.get("expand", False)
-            if expand:
-                action = mul_linear_expand(np.array([[0.0], [1.0]]), [duration - 1])
-                action = np.concatenate([action, np.array([[1.0]])]).transpose()
-            else:
-                action = np.ones((1, duration))
-            return action
-        else:
-            return True
-
-    @staticmethod
-    @tag_edge
-    @tag_node
-    def execute_close(env, return_action: bool = False, **kwargs):
-
-        if return_action:
-            duration = kwargs.get("duration", 1)
-            expand = kwargs.get("expand", False)
-            if expand:
-                action = mul_linear_expand(np.array([[1.0], [0.0]]), [duration - 1])
-                action = np.concatenate([action, np.array([[0.0]])]).transpose()
-            else:
-                action = np.zeros((1, duration))
-            return action
-        else:
-            return True
-
-    @staticmethod
-    @tag_edge
-    def plan_trajectory(
-        env,
-        agent_uid: str,
-        keypose_names: List[str],
-        duration: int,
-        edge_name: str = "",
-    ):
-        keyposes = [
-            env.affordance_datas[keypose_name] for keypose_name in keypose_names
-        ]
-
-        keyposes = [
-            kp.cpu().numpy() if hasattr(kp, "cpu") and hasattr(kp, "numpy") else kp
-            for kp in keyposes
-        ]
-
-        if all(
-            np.linalg.norm(former - latter).sum() <= 1e-3
-            for former, latter in zip(keyposes, keyposes[1:])
-        ):
-            logger.log_warning(
-                f"Applying plan_trajectory to two very close qpos! Using stand_still."
-            )
-            keyposes = [keyposes[0]] * 2
-            ret_transposed = ItemAssemblyActionBank.stand_still(
-                env,
-                agent_uid,
-                keypose_names,
-                duration,
-            )
-
-            return ret_transposed
-
-        else:
-            motion_generator = MotionGenerator(
-                cfg=MotionGenCfg(planner_cfg=ToppraPlannerCfg(robot_uid=env.robot.uid))
-            )
-
-            plan_state = [
-                PlanState.single(
-                    qpos=torch.as_tensor(qpos), move_type=MoveType.JOINT_MOVE
-                )
-                for qpos in keyposes
-            ]
-
-            ret = motion_generator.generate(
-                target_states=plan_state,
-                options=MotionGenOptions(
-                    control_part=agent_uid,
-                    plan_opts=ToppraPlanOptions(
-                        sample_interval=duration,
+        rows = torch.arange(context.batch_size, device=tube.device)
+        return SemanticLowering(
+            goal=GraspGoal(
+                semantics=self.semantics[object_id],
+                grasp_xpos=grasps[rows, cost.argmin(dim=1)],
+            ),
+            failed_preconditions={
+                int(context.env_ids[row]): f"No reachable grasp at the middle of the {object_id}."
+                for row in (~feasible).nonzero().flatten().tolist()
+            },
+            registered_effect=RegisteredSemanticEffect(
+                effect_kind=SemanticEffectKind.ATTACH,
+                held_objects=(
+                    RegisteredHeldObjectEffect(
+                        expectation_id="primary",
+                        relation=HeldObjectRelation.ATTACHED,
+                        object_id=object_id,
+                        slot_id="primary",
                     ),
                 ),
-            )
-
-            return ret.positions[0].numpy().T
-
-    @staticmethod
-    @tag_edge
-    def stand_still(
-        env,
-        agent_uid: str,
-        keypose_names: List[str],
-        duration: int,
-    ):
-        keyposes = [
-            env.affordance_datas[keypose_name] for keypose_name in keypose_names
-        ]
-
-        stand_still_qpos = keyposes[0]
-
-        if (
-            stand_still_qpos.shape
-            != np.asarray(env.robot.get_joint_ids("left_arm")).shape
-        ):
-            logger.log_error(
-                f"The shape of stand_still qpos is different from {agent_uid}'s setting."
-            )
-
-        if any(
-            np.linalg.norm(former - latter).sum() > 1e-6
-            for former, latter in zip(keyposes, keyposes[1:])
-        ):
-            logger.log_warning(
-                f"Applying stand still to two different qpos! Using the first qpos {stand_still_qpos}"
-            )
-            keyposes = [stand_still_qpos] * 2
-
-        ret = np.asarray([stand_still_qpos] * duration)
-
-        return ret.T
-
-    @staticmethod
-    def _get_entity_node(entity):
-        if hasattr(entity, "node"):
-            return entity.node
-        if hasattr(entity, "get_node"):
-            return entity.get_node()
-        return entity
-
-    @staticmethod
-    def _set_rigid_object_kinematic(obj):
-        import dexsim
-
-        for entity in getattr(obj, "_entities", []):
-            entity.set_actor_type(dexsim.types.ActorType.KINEMATIC)
-
-    @staticmethod
-    def attach_rigid_objects_now(
-        env,
-        parent_uid: str = "guijiao1",
-        child_uid: str = "guijiao2",
-        set_kinematic: bool = True,
-    ):
-        parent_obj = env.sim.get_rigid_object(parent_uid)
-        child_obj = env.sim.get_rigid_object(child_uid)
-        if parent_obj is None or child_obj is None:
-            logger.log_warning(
-                f"Cannot attach rigid objects: parent={parent_uid}, child={child_uid}."
-            )
-            return False
-
-        if set_kinematic:
-            ItemAssemblyActionBank._set_rigid_object_kinematic(parent_obj)
-            ItemAssemblyActionBank._set_rigid_object_kinematic(child_obj)
-
-        parent_entities = getattr(parent_obj, "_entities", [])
-        child_entities = getattr(child_obj, "_entities", [])
-        if len(parent_entities) != len(child_entities):
-            logger.log_warning(
-                f"Attaching {parent_uid} and {child_uid} with different entity counts: "
-                f"{len(parent_entities)} vs {len(child_entities)}."
-            )
-
-        for parent_entity, child_entity in zip(parent_entities, child_entities):
-            parent_node = ItemAssemblyActionBank._get_entity_node(
-                parent_entity
-            )
-            child_node = ItemAssemblyActionBank._get_entity_node(
-                child_entity
-            )
-            try:
-                parent_node.attach_node(child_node)
-            except TypeError:
-                parent_node.attach_node(child_entity)
-
-        logger.log_info(f"Attached rigid object '{child_uid}' to '{parent_uid}'.")
-        return True
-
-    @staticmethod
-    @tag_edge
-    def left_arm_go_back(env, duration: int):
-        left_arm_monitor_qpos, left_arm_init_qpos = (
-            env.affordance_datas["left_arm_monitor_qpos"],
-            env.affordance_datas["left_arm_init_qpos"],
+            ),
         )
-        left_home_sample_num = duration
-        qpos_expand_left = np.array([left_arm_monitor_qpos, left_arm_init_qpos])
-        qpos_expand_left = mul_linear_expand(qpos_expand_left, [left_home_sample_num])
-        ret = np.array(qpos_expand_left).T
-        return ret
+
+
+class TubePickupFactory:
+    call_id = TubePickup.call_id
+    revision = TubePickup.revision
+    target_descriptor = TubePickup.target_descriptor
+
+    def create(self, *, simulation, robot, scene_registry, engine):
+        semantics = {}
+        for object_id in ("sleeve", "insert"):
+            entity = scene_registry.resolve(object_id, expected_type=SceneObjectRef)
+            affordance = scene_registry.resolve_affordance(
+                entity, capability="affordance.grasp", explicit=f"{object_id}_grasp"
+            )
+            semantics[object_id] = scene_registry.object_semantics(
+                entity, affordance=affordance
+            )
+        return TubePickup(robot, semantics)
+
+
+def tube_contact_distance(sensor, sleeve_id, insert_id):
+    contacts = sensor.get_data()
+    a, b = contacts["user_ids"].unbind(dim=-1)
+    pair = ((a == sleeve_id) & (b == insert_id)) | (
+        (a == insert_id) & (b == sleeve_id)
+    )
+    return contacts["distance"].masked_fill(
+        ~(pair & contacts["is_valid"]), torch.inf
+    ).min(dim=1).values
+
+
+class TubeTransport(RegisteredSemanticLowerer):
+    """Keep the tube axis fixed while choosing a reachable wrist roll."""
+
+    call_id = "robosyn.move_tube"
+    revision = "1"
+    target_descriptor = MoveHeldObject.descriptor()
+    effect_contract_kind = SemanticEffectKind.ATTACH
+
+    def __init__(self, robot, tube_end_distance):
+        self.robot = robot
+        self.tube_end_distance = tube_end_distance
+
+    def lower(self, call, *, context, bound, option_template):
+        object_id = call.arguments["object"]
+        phase = call.arguments["phase"]
+        endpoint = bound.binding.resources["primary"].endpoints["motion"]
+        arm = endpoint.runtime_target
+        held = context.task.get_held_object(endpoint.task_state_key)
+        if held is None or held.semantics.entity_id != object_id:
+            raise ValueError(f"Tube transport requires the held {object_id}.")
+
+        sleeve = context.scene.entities["sleeve"].pose
+        rolls = torch.arange(16, device=sleeve.device, dtype=sleeve.dtype)
+        rolls *= math.pi / 8
+        rotations = axis_angle_to_rotation_matrix(
+            rolls[:, None] * sleeve.new_tensor((1, 0, 0))
+        )
+        measured = context.scene.entities[object_id].pose
+        if object_id == "sleeve":
+            target = sleeve.clone()
+            target[:, :3, 3] = sleeve.new_tensor((0.49, -0.08, 0.97))
+            target[:, :3, :3] = axis_angle_to_rotation_matrix(
+                sleeve.new_tensor((0, 0, math.pi / 2))
+            )
+            targets = target[:, None, None].expand(-1, len(rolls), 1, -1, -1).clone()
+            targets[..., :3, :3] = (
+                target[:, None, None, :3, :3] @ rotations[None, :, None]
+            )
+        else:
+            # Each deployment scales its meshes independently.
+            end_distance = self.tube_end_distance[context.env_ids].to(sleeve)
+            offsets = end_distance[:, None] + sleeve.new_tensor((0.024, 0.024))
+            opposite = axis_angle_to_rotation_matrix(
+                sleeve.new_tensor((0.0, 0.5, math.sqrt(3) / 2)) * math.pi
+            )
+            targets = (
+                sleeve[:, None, None].expand(-1, len(rolls), offsets.shape[1], -1, -1).clone()
+            )
+            targets[..., :3, :3] = (
+                sleeve[:, None, None, :3, :3] @ opposite @ rotations[None, :, None]
+            )
+            targets[..., :3, 3] = (
+                sleeve[:, None, None, :3, 3]
+                + offsets[:, None, :, None] * sleeve[:, None, None, :3, 0]
+            )
+            targets[:, :, 0, 2, 3] += 0.050
+        joints = context.robot.qpos[:, list(arm.joint_ids)]
+        tcp = self.robot.compute_fk(
+            qpos=joints, name=arm.control_part, to_matrix=True, env_ids=context.env_ids
+        )
+        measured_grasp = torch.linalg.solve(measured, tcp)
+        wrists = targets @ measured_grasp[:, None, None]
+        cost, feasible = _rank_joint_paths(self.robot, context, arm, joints, wrists)
+        # Keep the bulk of both parallel grippers above the tubes so their
+        # housings cannot meet ahead of the tube ends.
+        cost = cost + 2 * (1 + wrists[:, :, 0, 2, 2])
+        rows = torch.arange(context.batch_size, device=sleeve.device)
+        selected = targets[rows, cost.argmin(dim=1)]
+        # MoveHeldObject uses the verified attachment as its planning frame.
+        verified_grasp = held.object_to_eef.to(sleeve).expand_as(measured_grasp)
+        frame_correction = measured_grasp @ torch.linalg.inv(verified_grasp)
+        return SemanticLowering(
+            goal=HeldObjectPoseGoal(
+                selected @ frame_correction[:, None], object_id=object_id
+            ),
+            failed_preconditions={
+                int(context.env_ids[row]): f"No reachable roll for the {phase} pose."
+                for row in (~feasible).nonzero().flatten().tolist()
+            },
+            registered_effect=RegisteredSemanticEffect(
+                effect_kind=SemanticEffectKind.ATTACH,
+                held_objects=(
+                    RegisteredHeldObjectEffect(
+                        expectation_id="primary",
+                        relation=HeldObjectRelation.ATTACHED,
+                        object_id=object_id,
+                        slot_id="primary",
+                        retain_during_segments=("transport",),
+                    ),
+                ),
+            ),
+        )
+
+
+class TubeTransportFactory:
+    call_id = TubeTransport.call_id
+    revision = TubeTransport.revision
+    target_descriptor = TubeTransport.target_descriptor
+
+    def create(self, *, simulation, robot, scene_registry, engine):
+        return TubeTransport(robot, _tube_end_distance(simulation))
+
+
+def _tube_end_distance(simulation):
+    sleeve = simulation.get_rigid_object("guijiao1").get_vertices(scale=True)
+    insert = simulation.get_rigid_object("guijiao2").get_vertices(scale=True)
+    return sleeve[..., 0].amax(dim=-1) + insert[..., 0].amax(dim=-1)
+
+
+class TubeDock(RegisteredSemanticLowerer):
+    """Keep both jaws loaded while advancing along the live sleeve axis."""
+
+    call_id = "robosyn.dock_tubes"
+    target_descriptor = MoveJoints.descriptor()
+    preserves_symbolic_state = True
+
+    def __init__(self, robot, tube_end_distance, contact_sensor):
+        self.robot = robot
+        self.tube_end_distance = tube_end_distance
+        self.contact_sensor = contact_sensor
+        self.sleeve_id = contact_sensor.get_actor_ids("guijiao1")
+        self.insert_id = contact_sensor.get_actor_ids("guijiao2")
+
+    def lower(self, call, *, context, bound, option_template):
+        joint_ids = list(
+            bound.binding.resources["primary"].endpoints["motion"].runtime_target.joint_ids
+        )
+        arm_ids = list(self.robot.get_joint_ids("left_arm"))
+        arm = [joint_ids.index(index) for index in arm_ids]
+        jaws = [
+            joint_ids.index(index)
+            for part in ("left_eef", "right_eef")
+            for index in self.robot.get_joint_ids(part)
+        ]
+        start = context.robot.qpos[:, arm_ids]
+        tcp = self.robot.compute_fk(
+            qpos=start, name="left_arm", to_matrix=True, env_ids=context.env_ids
+        )
+        sleeve = context.scene.entities["sleeve"].pose
+        insert = context.scene.entities["insert"].pose
+        sleeve_axis = sleeve[:, :3, 0]
+        end_distance = self.tube_end_distance[context.env_ids].to(sleeve)
+        centers = insert[:, :3, 3] - sleeve[:, :3, 3]
+        measured_gap = (centers * sleeve_axis).sum(dim=-1)
+        if call.arguments["phase"] == "approach":
+            desired_gap = end_distance + 0.008
+        else:
+            advance = torch.where(measured_gap > end_distance + 0.007, 0.002, 0.001)
+            desired_gap = torch.maximum(measured_gap - advance, end_distance - 0.004)
+        # The first physical contact is enough. Further travel tilts the tubes
+        # out of alignment even if both jaw drives remain closed.
+        touching = tube_contact_distance(
+            self.contact_sensor, self.sleeve_id, self.insert_id
+        )[context.env_ids] <= 0.003
+        target = tcp.clone()
+        target[:, :3, 3] += (
+            sleeve_axis * desired_gap[:, None] - centers
+        )
+        valid, stroke = self.robot.compute_batch_ik(
+            pose=target[:, None],
+            joint_seed=start[:, None],
+            name="left_arm",
+            env_ids=context.env_ids,
+        )
+        path = context.robot.qpos[:, None, joint_ids].expand(-1, 2, -1).clone()
+        path[:, 1, arm] = stroke[:, 0]
+        path[..., jaws] = 0.0
+        last_target = self.robot.get_qpos(target=True)[context.env_ids][:, joint_ids]
+        path = torch.where(touching[:, None, None], last_target[:, None], path)
+        reachable = valid[:, 0].bool() | touching
+        return SemanticLowering(
+            goal=JointPositionGoal(path),
+            failed_preconditions={
+                int(context.env_ids[row]): "The left arm cannot reach the tube ends."
+                for row in (~reachable).nonzero().flatten().tolist()
+            },
+        )
+
+
+class TubeDockFactory:
+    call_id = TubeDock.call_id
+    revision = "1"
+    target_descriptor = TubeDock.target_descriptor
+
+    def create(self, *, simulation, robot, scene_registry, engine):
+        return TubeDock(
+            robot, _tube_end_distance(simulation), simulation.get_sensor("guijiao_contact")
+        )
+
+
+_DEPLOYMENT, ADAPTER = compose_task_program(
+    "item_assembly", (),
+    additional_lowerers=(TubePickupFactory(), TubeTransportFactory(), TubeDockFactory()),
+)
+PROGRAM = load_task_program(
+    _DEPLOYMENT.program_path,
+    integration=_DEPLOYMENT.selection,
+    validation_context=ADAPTER.registration.catalog,
+)

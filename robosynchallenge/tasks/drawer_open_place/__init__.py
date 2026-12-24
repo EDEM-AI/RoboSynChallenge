@@ -1,3 +1,3 @@
-from .drawer_open_place import DrawerOpenPlaceAgentEnv, DrawerOpenPlaceEnv
+from .drawer_open_place import DrawerOpenPlaceEnv
 
-__all__ = ["DrawerOpenPlaceEnv", "DrawerOpenPlaceAgentEnv"]
+__all__ = ["DrawerOpenPlaceEnv"]

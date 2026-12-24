@@ -24,9 +24,7 @@ from typing import Any, Literal
 import torch
 from tensordict import TensorDict
 
-from embodichain.lab.gym.envs.wrapper import ReplayWrapper
-from embodichain.lab.scripts.run_env import replay as replay_native_trajectory
-from embodichain.lab.scripts.run_env import replay_auto, replay_control
+from embodichain.lab.scripts.run_task import replay as replay_native_trajectory
 from embodichain.utils.logger import log_info, log_warning
 
 __all__ = ["convert_state_action_trajectory", "replay_trajectory"]
@@ -173,6 +171,8 @@ def convert_state_action_trajectory(
             "Legacy state/action lengths do not match: "
             f"state={tuple(states.shape)}, action={tuple(actions.shape)}."
         )
+    if actions.shape[-1] != len(env.active_joint_ids):
+        raise ValueError("Legacy action width does not match the active joints.")
     if not bool(torch.isfinite(actions).all()):
         raise ValueError("Legacy trajectory contains non-finite actions.")
 
@@ -233,16 +233,20 @@ def convert_state_action_trajectory(
 
 def replay_trajectory(
     env: Any,
-    trajectory_path: str | PathLike[str],
+    trajectory_path: str | PathLike[str] | dict,
     mode: ReplayMode = "kinematic",
 ) -> None:
     """Replay a native EmbodiChain or legacy RoboSynChallenge trajectory."""
-    data = torch.load(trajectory_path, map_location="cpu", weights_only=False)
+    data = (
+        trajectory_path
+        if isinstance(trajectory_path, dict)
+        else torch.load(trajectory_path, map_location="cpu", weights_only=False)
+    )
     if not isinstance(data, dict):
         raise ValueError(f"Trajectory root must be a dict, got {type(data).__name__}.")
 
     if {"states", "actions", "meta"}.issubset(data):
-        replay_native_trajectory(env, str(trajectory_path), mode=mode)
+        replay_native_trajectory(env, trajectory_path, mode=mode)
         return
 
     converted = convert_state_action_trajectory(data, env.unwrapped, mode=mode)
@@ -259,11 +263,6 @@ def replay_trajectory(
             "object interaction from the recorded actions."
         )
 
-    replay_env = ReplayWrapper(env.unwrapped, converted, mode=mode)
-    try:
-        if mode == "control":
-            replay_control(replay_env)
-        else:
-            replay_auto(replay_env, mode)
-    finally:
-        replay_env.close()
+    # The SDK accepts an in-memory trajectory and restores physics after replay.
+    # The caller owns the environment and closes it exactly once.
+    replay_native_trajectory(env, converted, mode=mode)

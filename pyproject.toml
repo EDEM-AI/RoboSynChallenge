@@ -2,7 +2,7 @@
 name = "robosynchallenge"
 description = "Template repository for building Embodied AI task environment using EmbodiChain."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dynamic = ["version"]
 license = {text = "Apache-2.0"}
 authors = [
@@ -15,16 +15,40 @@ classifiers = [
     "Intended Audience :: Science/Research",
     "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.11",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 
 dependencies = [
+    "embodichain==0.3.3",
+    "dexsim-engine==0.6.0",
 ]
 
 [project.urls]
 Repository = "https://github.com/EDEM-AI/RoboSynChallenge"
+
+[project.entry-points."embodichain.tasks"]
+robosynchallenge = "robosynchallenge.tasks"
+
+[project.entry-points."embodichain.init"]
+robosynchallenge = "robosynchallenge:register_managers"
+
+[project.entry-points."embodichain.robots"]
+robosynchallenge = "robosynchallenge.robot_catalog:ROBOT_CATALOG"
+
+[tool.uv]
+# DexSim 0.6.0 requires NumPy <2 on Windows, while the SDK's OpenCV
+# wheels require NumPy >=2. Exclude this unsatisfiable split from uv locks.
+environments = ["sys_platform != 'win32'"]
+
+[tool.uv.sources]
+dexsim-engine = { index = "open3dv" }
+
+[[tool.uv.index]]
+name = "open3dv"
+url = "http://pyp.open3dv.site:2345/simple/"
+explicit = true
 
 [build-system]
 requires = ["setuptools>=61.0", "wheel"]
@@ -35,6 +59,6 @@ where = ["."]
 exclude = ["docs"]
 
 [tool.setuptools.dynamic]
-version = { file = ["RoboSynChallenge/VERSION"] }
+version = { file = ["robosynchallenge/VERSION"] }
 
 [tool.black]

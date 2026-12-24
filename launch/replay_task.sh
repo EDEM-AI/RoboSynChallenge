@@ -29,11 +29,7 @@ TRAJECTORY=$3
 shift 3
 
 GYM_CONFIG="configs/${TASK_NAME}/${SETTING}/gym_config.json"
-if [ -f "configs/${TASK_NAME}/action_config.json" ]; then
-    ACTION_CONFIG="configs/${TASK_NAME}/action_config.json"
-else
-    ACTION_CONFIG="configs/${TASK_NAME}/${SETTING}/action_config.json"
-fi
+ACTION_CONFIG="configs/${TASK_NAME}/action_config.json"
 
 if [ ! -f "$GYM_CONFIG" ]; then
     echo "Error: Cannot find gym config: $GYM_CONFIG" >&2

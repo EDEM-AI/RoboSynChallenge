@@ -14,7 +14,6 @@ import platform
 import random
 import subprocess
 from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
-from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
 
@@ -37,11 +36,12 @@ def prepend_existing_paths(paths):
             sys.path.insert(0, path)
 
 
-WORKSPACE_ROOT = os.path.dirname(REPO_ROOT)
-EMBODICHAIN_ROOT = os.environ.get(
-    "EMBODICHAIN_ROOT", os.path.join(WORKSPACE_ROOT, "EmbodiChain")
-)
-prepend_existing_paths([REPO_ROOT, POLICY_DIR, EMBODICHAIN_ROOT])
+prepend_existing_paths([REPO_ROOT, POLICY_DIR])
+
+from robosynchallenge.video import ffmpeg_executable
+from scripts.run_env import build_config, configure_runtime, probe_expert
+
+configure_runtime()
 
 
 def add_policy_dependency_paths(policy_name):
@@ -53,21 +53,6 @@ def add_policy_dependency_paths(policy_name):
         os.path.join(policy_root, "packages", "openpi-client", "src"),
     ]
     prepend_existing_paths(paths)
-
-import robosynchallenge
-import embodichain.lab.gym.utils.gym_utils as gym_utils
-from embodichain.utils import logger as emb_logger
-
-CHALLENGE_MANAGER_MODULES = [
-    "robosynchallenge.managers.actions",
-    "robosynchallenge.managers.datasets",
-    "robosynchallenge.managers.events",
-    "robosynchallenge.managers.observations",
-]
-
-for module in CHALLENGE_MANAGER_MODULES:
-    if module not in gym_utils.DEFAULT_MANAGER_MODULES:
-        gym_utils.DEFAULT_MANAGER_MODULES.append(module)
 
 
 def load_policy_adapter(policy_name):
@@ -93,11 +78,6 @@ def load_policy_adapter(policy_name):
             sys.exit(1)
 
     return pkg
-
-
-def _set_default(config, key, value):
-    if config.get(key) is None:
-        config[key] = value
 
 
 def _as_int_or_none(value):
@@ -176,7 +156,10 @@ class EpisodeVideoRecorder:
                 "not found for video recording."
             )
 
-        frame = np.asarray(frame[0, ..., :3])
+        frame = frame[0, ..., :3]
+        if isinstance(frame, torch.Tensor):
+            frame = frame.detach().cpu().numpy()
+        frame = np.asarray(frame)
         if frame.dtype != np.uint8:
             max_value = float(np.nanmax(frame)) if frame.size else 0.0
             if max_value <= 1.5:
@@ -212,7 +195,7 @@ class EpisodeVideoRecorder:
     def _start_writer(self, width, height):
         self._frame_size = (width, height)
         command = [
-            "ffmpeg",
+            ffmpeg_executable(),
             "-y",
             "-loglevel",
             "error",
@@ -248,7 +231,8 @@ class EpisodeVideoRecorder:
 class RecordingEnvProxy:
     """Proxy env.step/reset so policy adapters do not need video-specific code."""
 
-    def __init__(self, env, recorder=None, reset_sync_steps=0):
+    def __init__(self, env, recorder=None, reset_sync_steps=0, max_steps=None):
+        self._max_steps = max_steps
         self._env = env
         self._recorder = recorder
         self._reset_sync_steps = int(reset_sync_steps)
@@ -265,6 +249,9 @@ class RecordingEnvProxy:
 
     def step(self, action):
         obs, reward, terminated, truncated, info = self._env.step(action)
+        if self._max_steps is not None:
+            # A policy may submit a whole action chunk inside one eval() call.
+            truncated = truncated | (info["elapsed_steps"] >= self._max_steps)
         if self._recorder and not (
             self._as_done(terminated) or self._as_done(truncated)
         ):
@@ -363,12 +350,10 @@ def check_episode_feasibility(env, seed):
     try:
         seed = prepare_episode_reset(env, seed)
         env.reset(seed=seed, options={"save_data": False})
-        action_list = env.get_wrapper_attr("create_demo_action_list")(
-            action_sentence=0
-        )
-        if action_list is None:
+        steps = probe_expert(env)
+        if steps is None:
             return result
-        result["expert_plan_steps"] = len(action_list)
+        result["expert_plan_steps"] = steps
         if result["expert_plan_steps"] == 0:
             result["reason"] = "expert_action_list_empty"
             return result
@@ -417,87 +402,15 @@ def create_video_recorder(config, run_dir=None):
     )
 
 
-def make_env_from_configs(config, gym_config_dict, action_config_dict):
-    """Build the gym env using EmbodiChain's config parser.
-
-    This keeps nested robot/sensor/object dictionaries as EmbodiChain config
-    objects instead of passing raw dicts into EmbodiedEnvCfg.
-    """
-    from embodichain.lab.sim import SimulationManagerCfg
-    from embodichain.lab.sim.cfg import RenderCfg
-
-    gym_config = deepcopy(gym_config_dict)
-    _set_default(gym_config, "num_envs", int(config.get("num_envs", 1)))
-    _set_default(gym_config, "device", config.get("device", "cpu"))
-    _set_default(gym_config, "headless", bool(config.get("headless", False)))
-    _set_default(gym_config, "renderer", config.get("renderer", "hybrid"))
-    _set_default(gym_config, "gpu_id", int(config.get("gpu_id", 0)))
-    _set_default(gym_config, "arena_space", float(config.get("arena_space", 5.0)))
-    if config.get("seed") is not None:
-        gym_config["seed"] = int(config["seed"])
-
-    max_env_steps, _, _ = resolve_episode_max_steps(config, gym_config)
-    gym_config["max_episode_steps"] = max_env_steps
-
-    env_cfg = gym_utils.config_to_cfg(
-        gym_config,
-        manager_modules=CHALLENGE_MANAGER_MODULES,
-    )
-    env_cfg.filter_dataset_saving = bool(config.get("filter_dataset_saving", True))
-    env_cfg.sim_cfg = SimulationManagerCfg(
-        headless=gym_config["headless"],
-        sim_device=gym_config["device"],
-        render_cfg=RenderCfg(renderer=gym_config["renderer"]),
-        gpu_id=gym_config["gpu_id"],
-        arena_space=gym_config["arena_space"],
-    )
-    physics_config = gym_config.get("physics", {})
-    if "enable_ccd" in physics_config:
-        env_cfg.sim_cfg.physics_config.enable_ccd = bool(
-            physics_config["enable_ccd"]
-        )
-
-    action_kwargs = {}
-    if action_config_dict:
-        action_kwargs = (
-            action_config_dict
-            if "action_config" in action_config_dict
-            else {"action_config": action_config_dict}
-        )
-
-    env = gym.make(
-        id=gym_config["id"],
-        max_episode_steps=max_env_steps,
-        cfg=env_cfg,
-        **action_kwargs,
-    )
+def make_env_from_configs(config):
+    path = Path(REPO_ROOT) / "configs" / config["task_name"] / config["setting"] / "gym_config.json"
+    # The Task Program may be longer than the policy budget. Run it without
+    # the policy proxy, then reset the same seed before handing off control.
+    cfg, gym_config = build_config(path, config)
+    gym_config["max_episode_steps"] = gym_config.get("eval_max_steps", cfg.max_episode_steps)
+    env = gym.make(id=gym_config["id"], cfg=cfg)
     return env, gym_config
 
-def find_gym_config(config):
-    """Load configs/<task_name>/<setting>/gym_config.json."""
-    task_name = config.get("task_name")
-    setting = config.get("setting")
-    if not task_name or not setting:
-        print("Error: task_name and setting are required to load gym_config")
-        sys.exit(1)
-
-    with open(f"configs/{task_name}/{setting}/gym_config.json", "r") as f:
-        return json.load(f)
-
-def find_action_config(config):
-    """Load the task action_config.json, falling back to the setting folder."""
-    task_name = config.get("task_name")
-    setting = config.get("setting")
-    if not task_name:
-        print("Error: task_name is required to load action_config")
-        sys.exit(1)
-
-    action_cfg_path = f"configs/{task_name}/action_config.json"
-    if not os.path.exists(action_cfg_path) and setting:
-        action_cfg_path = f"configs/{task_name}/{setting}/action_config.json"
-
-    with open(action_cfg_path, "r") as f:
-        return json.load(f)
 
 def _instruction_to_text(instruction):
     if isinstance(instruction, str):
@@ -616,7 +529,6 @@ def parse_args_and_config():
     return config
 
 
-
 def main():
     config = parse_args_and_config()
     select_cuda_device(config)
@@ -630,7 +542,6 @@ def main():
     max_episodes = config.get("max_episodes")
     seed = config.get("seed")
     fixed_episode_seed = config.get("eval_fixed_episode_seed")
-    headless = config.get("headless")
     expert_check = bool(config.get("eval_expert_check", True))
     if expert_check:
         max_seed_attempts_per_episode = int(
@@ -647,9 +558,7 @@ def main():
     print(f"Loading policy: {policy_name}")
     policy_pkg = load_policy_adapter(policy_name)
 
-    # Resolve gym and action configs
-    gym_config_dict = find_gym_config(config)
-    action_config_dict = find_action_config(config)
+    env, gym_config_dict = make_env_from_configs(config)
     max_env_steps, deploy_max_steps, gym_max_steps = resolve_episode_max_steps(
         config, gym_config_dict
     )
@@ -657,19 +566,17 @@ def main():
     # Build environment
     env_id = gym_config_dict.get("id")
     print(f"Creating environment: {env_id}")
-    env, gym_config_dict = make_env_from_configs(config, gym_config_dict, action_config_dict)
     instruction = extract_instruction_from_gym_config(gym_config_dict)
     if instruction:
         env._current_instruction = instruction
+        env.unwrapped._current_instruction = instruction
         print(f"Using instruction from gym_config: {instruction}")
     run_dir = create_eval_run_dir(config)
     result_path = run_dir / "evaluation_metrics.json"
     video_recorder = create_video_recorder(config, run_dir=run_dir)
     reset_sync_steps = int(config.get("eval_reset_sync_steps", 0))
-    eval_env = (
-        RecordingEnvProxy(env, video_recorder, reset_sync_steps=reset_sync_steps)
-        if video_recorder or reset_sync_steps > 0
-        else env
+    eval_env = RecordingEnvProxy(
+        env, video_recorder, reset_sync_steps=reset_sync_steps, max_steps=max_env_steps
     )
     if video_recorder:
         print(f"Recording eval videos to: {video_recorder.save_dir}")
@@ -743,7 +650,7 @@ def main():
             if expert_check:
                 with suppress_expert_output():
                     expert_result = check_episode_feasibility(
-                        eval_env,
+                        env,
                         seed=ep_seed,
                     )
                 if not expert_result["feasible"]:

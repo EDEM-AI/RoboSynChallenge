@@ -1,6 +1,6 @@
 # Installation
 
-Our simulation environment depends on and is built on top of [**EmbodiChain**](https://dexforce.github.io/EmbodiChain/), so we need to install `EmbodiChain` first, and then install the `RobosynChallenge` extension.
+Our simulation environment depends on and is built on top of [**EmbodiChain**](https://dexforce.github.io/EmbodiChain/), which is installed with the `RoboSynChallenge` extension.
 
 ## Choose your setup
 
@@ -8,7 +8,7 @@ Based on the [**EmbodiChain installation guide**](https://dexforce.github.io/Emb
 
 | Path | Best for | Notes |
 |------|----------|-------|
-| **Docker** | First run, reproducible GPU sim | Pre-built image with CUDA 12.8, Vulkan, and Python 3.11 |
+| **Docker** | First run, reproducible GPU sim | CUDA 12.8 and Vulkan with a Python 3.11 virtual environment |
 | **Local + [uv](https://github.com/astral-sh/uv)** | Day-to-day development | Fast installs; recommended with a virtual environment |
 
 ## Docker (Recommended)
@@ -21,10 +21,10 @@ Based on the [**EmbodiChain installation guide**](https://dexforce.github.io/Emb
 
 ### 1. Construct docker container
 
-First, please install [**EmbodiChain**](https://dexforce.github.io/EmbodiChain/main/quick_start/install.html) v0.2.4.post1, which is the underlying simulation environment we use.
+We use [**EmbodiChain**](https://dexforce.github.io/EmbodiChain/main/quick_start/install.html) v0.3.3 for simulation.
 
 ```bash
-docker pull dexforce/embodichain:ubuntu22.04-cuda12.8
+docker pull dexforce/embodichain:ubuntu22.04-cuda12.8-py312
 # The pre-configured image includes CUDA 12.8, Vulkan-related mounts, and dependencies needed for GPU simulation and rendering.
 ```
 
@@ -33,33 +33,24 @@ Then, open the container using the image and mount the local workspace.
 mkdir RoboSynChallenge_ws && cd RoboSynChallenge_ws
 git clone https://github.com/DexForce/EmbodiChain.git
 cd EmbodiChain
-git checkout tags/v0.2.4.post1
+git checkout tags/v0.3.3
 ./docker/docker_run.sh <container_name> <data_path>
 # This will mount <data_path> to the /root/workspace directory in <container_name> container.
 # We recommend setting <data_path> to the RoboSynChallenge_ws/ directory and placing EmbodiChain and RoboSynChallenge there.
 ```
 
-### 2. Install EmbodiChain
+### 2. Install RoboSynChallenge
 
-After enter the docker container, install the `EmbodiChain` package:
+Inside the container, install the `RoboSynChallenge` package:
+
 ```bash
-conda create -n robosyn python=3.11
-conda activate robosyn
-cd /root/workspace/EmbodiChain
-pip install -e . --extra-index-url http://pyp.open3dv.site:2345/simple/ --trusted-host pyp.open3dv.site
-pip install "numpy<2.0"
-```
-
-### 3. Install RoboSynChallenge
-
-Then install the `RoboSynChallenge` package:
-```bash
-cd /root/worspace
+cd /root/workspace
 git clone https://github.com/EDEM-AI/RoboSynChallenge.git
 cd RoboSynChallenge
-pip install -e .
+uv venv --python 3.11 /opt/robosyn-venv
+source /opt/robosyn-venv/bin/activate
+uv pip install -e . --torch-backend=cu128 --allow-insecure-host pyp.open3dv.site:2345
 ```
-
 
 ## Local installation
 
@@ -71,63 +62,47 @@ Use a dedicated virtual environment to avoid conflicts with system Python packag
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh
+mkdir RoboSynChallenge_ws && cd RoboSynChallenge_ws
+git clone https://github.com/EDEM-AI/RoboSynChallenge.git
+cd RoboSynChallenge
 uv venv --python 3.11 .venv
 source .venv/bin/activate
 ```
 
-### 2. Install EmbodiChain
-
-**editable install from source with uv:**
+### 2. Install RoboSynChallenge
 
 ```bash
-mkdir RoboSynChallenge_ws && cd RoboSynChallenge_ws
-git clone https://github.com/DexForce/EmbodiChain.git
-cd EmbodiChain
-git checkout tags/v0.2.4.post1
-uv venv --python 3.11 .venv && source .venv/bin/activate
-uv pip install -e . \
-  --extra-index-url http://pyp.open3dv.site:2345/simple/ \
-  --trusted-host pyp.open3dv.site
+uv pip install -e . --torch-backend=cu128 --allow-insecure-host pyp.open3dv.site:2345
 ```
 
-This pulls in `dexsim_engine` (Python package `dexsim`) and the rest of the core dependencies declared in `pyproject.toml`.
+On Python 3.11 this installs `embodichain==0.3.3`, `dexsim-engine==0.6.0` (Python package `dexsim`) and `lerobot==0.4.4`. Follow the policy tutorials for their separate training environments.
 
-### 3. Install RoboSynChallenge
+The root uv lock excludes native Windows targets. DexSim 0.6.0 requires
+NumPy 1.x on Windows, while the SDK pins OpenCV wheels that require NumPy
+2.x. Use the Linux setup above for this release.
 
-Then install the `RoboSynChallenge` package:
+## Runtime dependencies
+
+On minimal Ubuntu images, install `libusb-1.0-0` if importing Open3D fails
+with a missing `libusb-1.0.so.0`. Check the actual SDK entry point before
+starting a collection job:
 
 ```bash
-cd /path/to/RoboSynChallenge_ws
-git clone https://github.com/EDEM-AI/RoboSynChallenge.git
-cd RoboSynChallenge
-uv pip install -e .
+python -m scripts.run_env --help
 ```
 
-<!-- todo: embodichain debug -->
+Headless mode still requires a working CUDA driver for DexSim physics.
+The first run may download assets from `DexForceAI/embodichain_data`.
+Allow the SDK to finish checking and extracting them before going offline.
 
 ## Verify installation
 
 ### 1. Verify-Embodichain
 
 ```bash
-python -c "import embodichain, dexsim; print('embodichain', embodichain.__version__); print('dexsim', dexsim.__version__)"
+python -c "from importlib.metadata import version; print(version('embodichain'), version('dexsim-engine'))"
 ```
-You should see version strings for both packages with no import errors.
-
-The tutorial script `scripts/tutorials/sim/create_scene.py` ships with the repository. Run it from the **repository root**:
-```bash
-cd /path/to/EmbodiChain
-source .venv/bin/activate
-python scripts/tutorials/sim/create_scene.py
-```
-
-- **With a display:** omit `--headless` to open the DexSim viewer after the scene is built.
-- **Headless / SSH:** use `--headless` to run without a window (FPS logs in the terminal):
-
-```bash
-python scripts/tutorials/sim/create_scene.py --headless
-```
-Press `Ctrl+C` to stop; the script cleans up the simulation on exit.
+You should see `0.3.3` and `0.6.0`.
 
 ### 2 Verify-RoboSynChallenge
 

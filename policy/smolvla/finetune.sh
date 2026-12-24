@@ -26,12 +26,19 @@ SMOLVLA_CONDA_ENV="${SMOLVLA_CONDA_ENV:-smolvla}"
 LEROBOT_ROOT="${LEROBOT_ROOT:-${SMOLVLA_LEROBOT_ROOT:-}}"
 DATASET_REPO_ID="${SMOLVLA_DATASET_REPO_ID:-RoboSynChallenge/cobotmagic_Sim_${TASK_NAME}}"
 JOB_NAME="${SMOLVLA_JOB_NAME:-$(basename "$OUTPUT_DIR")}"
-RENAME_MAP="${SMOLVLA_RENAME_MAP:-{\"observation.qpos\":\"observation.state\",\"cam_high.color\":\"observation.images.camera1\",\"cam_left_wrist.color\":\"observation.images.camera2\",\"cam_right_wrist.color\":\"observation.images.camera3\"}}"
 
 if [[ ! -d "$DATASET_ROOT" ]]; then
     echo "Error: dataset root does not exist: $DATASET_ROOT" >&2
     exit 1
 fi
+
+DATASET_ROOT=$(realpath "$DATASET_ROOT")
+if grep -q '"observation.images.cam_high"' "$DATASET_ROOT/meta/info.json"; then
+    DEFAULT_MAP='{}'
+else
+    DEFAULT_MAP='{"observation.qpos":"observation.state","cam_high.color":"observation.images.camera1","cam_left_wrist.color":"observation.images.camera2","cam_right_wrist.color":"observation.images.camera3"}'
+fi
+RENAME_MAP="${SMOLVLA_RENAME_MAP:-$DEFAULT_MAP}"
 
 if [[ "${SMOLVLA_USE_CONDA:-auto}" != "0" && -n "$CONDA_ROOT" && -f "$CONDA_ROOT/bin/activate" ]]; then
     source "$CONDA_ROOT/bin/activate"
@@ -96,15 +103,17 @@ TRAIN_CMD=(
     --batch_size=32
     --steps=50000
     --num_workers=8
-    --persistent_workers=true
     --wandb.enable=false
     "--dataset.repo_id=$DATASET_REPO_ID"
-    "--dataset.root=$DATASET_ROOT"
-    "--rename_map=$RENAME_MAP"
     "--output_dir=$OUTPUT_DIR"
     "--job_name=$JOB_NAME"
-    "${EXTRA_ARGS[@]}"
 )
+if grep -q '"codebase_version" *: *"v2.1"' "$DATASET_ROOT/meta/info.json"; then
+    TRAIN_CMD=(python "$SCRIPT_DIR/train_v21.py" "$DATASET_ROOT" "$DATASET_REPO_ID" "$RENAME_MAP" "${TRAIN_CMD[@]}")
+else
+    TRAIN_CMD+=("--dataset.root=$DATASET_ROOT" "--rename_map=$RENAME_MAP")
+fi
+TRAIN_CMD+=("${EXTRA_ARGS[@]}")
 
 case "${SMOLVLA_NOHUP:-0}" in
     1|true|TRUE|yes|YES|on|ON)

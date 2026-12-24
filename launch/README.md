@@ -185,7 +185,7 @@
 1. 以 clear 模式运行 `run_task.sh`，收集指定数量的 episode
 2. 以 random 模式运行 `run_task.sh`，收集指定数量的 episode
 3. 自动找到最新生成的两个数据集
-4. 调用 `lerobot-edit-dataset` 合并为单一数据集
+4. 用 LeRobot 合并两份 3.0 数据，再转为 2.1。random 独有的物体位姿仅保留在 random 数据中
 
 **示例：**
 
@@ -224,8 +224,7 @@
 
 ```
 gym_config:    configs/<task_name>/<setting>/gym_config.json
-action_config: configs/<task_name>/action_config.json          （优先）
-                configs/<task_name>/<setting>/action_config.json（回退）
+action_config: configs/<task_name>/action_config.json
 ```
 
 - `random` — 含域随机化（灯光、相机、材质、物体位姿、分心物等）
@@ -253,7 +252,7 @@ action_config: configs/<task_name>/action_config.json          （优先）
 | 选项 | 说明 |
 |---|---|
 | `--max_episodes N` | 评估 N 个 episode（默认 100） |
-| `--max_steps N` | 每个 episode 最大步数（默认 600） |
+| `--max_steps N` | 仅在场景未配置 `eval_max_steps` 和 `max_episode_steps` 时生效 |
 | `--pi0_step N` | π₀ 每次推理输出的动作步数（默认 50） |
 | `--seed N` | 随机种子 |
 

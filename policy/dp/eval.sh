@@ -6,8 +6,6 @@
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-WORKSPACE_ROOT="$(cd "$REPO_ROOT/.." && pwd)"
-EMBODICHAIN_ROOT="${EMBODICHAIN_ROOT:-$WORKSPACE_ROOT/EmbodiChain}"
 VENV_DIR="$SCRIPT_DIR/.venv"
 if [[ -z "${PYTHON_BIN:-}" && -x "$VENV_DIR/bin/python" ]]; then
     PYTHON_BIN="$VENV_DIR/bin/python"
@@ -20,9 +18,16 @@ POLICY_NAME=dp
 TASK_NAME="${1}"
 SETTING="${2}"
 CHECKPOINT_PATH="${3}"
-GPU_ID="${4:-0}"
-
-shift 4 2>/dev/null || true
+if (( $# < 3 )); then
+    echo "Missing required policy evaluation arguments" >&2
+    exit 2
+fi
+shift 3
+GPU_ID=0
+if (( $# )) && [[ "$1" != --* ]]; then
+    GPU_ID="$1"
+    shift
+fi
 EXTRA_ARGS=("$@")
 
 export CUDA_VISIBLE_DEVICES="$GPU_ID"
@@ -41,9 +46,6 @@ if ! command -v "$PYTHON_BIN" >/dev/null 2>&1; then
 fi
 
 export PYTHONPATH="$REPO_ROOT:$REPO_ROOT/policy${PYTHONPATH:+:$PYTHONPATH}"
-if [[ -d "$EMBODICHAIN_ROOT" ]]; then
-    export PYTHONPATH="$EMBODICHAIN_ROOT:$PYTHONPATH"
-fi
 cd "$REPO_ROOT"
 
 PYTHONWARNINGS=ignore::UserWarning \

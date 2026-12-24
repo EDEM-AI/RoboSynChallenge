@@ -9,15 +9,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-WORKSPACE_ROOT="$(cd "$REPO_ROOT/.." && pwd)"
-if [[ -z "${EMBODICHAIN_ROOT:-}" ]]; then
-    if [[ -d "$WORKSPACE_ROOT/EmbodiChain" ]]; then
-        EMBODICHAIN_ROOT="$WORKSPACE_ROOT/EmbodiChain"
-    else
-        EMBODICHAIN_ROOT="$WORKSPACE_ROOT/EmbodiChain"
-    fi
-fi
-VENV_DIR="${ROBOSYN_VENV_DIR:-$EMBODICHAIN_ROOT/.venv}"
+VENV_DIR="${ROBOSYN_VENV_DIR:-${VIRTUAL_ENV:-$REPO_ROOT/.venv}}"
 PYTHON_BIN="${PYTHON_BIN:-$VENV_DIR/bin/python}"
 
 POLICY_NAME=smolvla
@@ -25,9 +17,16 @@ POLICY_NAME=smolvla
 TASK_NAME="${1:?Usage: bash policy/smolvla/eval.sh <task_name> <setting> <checkpoint_path> [gpu_id] [extra_opts...]}"
 SETTING="${2:?Usage: bash policy/smolvla/eval.sh <task_name> <setting> <checkpoint_path> [gpu_id] [extra_opts...]}"
 CHECKPOINT_PATH="${3:?Usage: bash policy/smolvla/eval.sh <task_name> <setting> <checkpoint_path> [gpu_id] [extra_opts...]}"
-GPU_ID="${4:-0}"
-
-shift 4 2>/dev/null || true
+if (( $# < 3 )); then
+    echo "Missing required policy evaluation arguments" >&2
+    exit 2
+fi
+shift 3
+GPU_ID=0
+if (( $# )) && [[ "$1" != --* ]]; then
+    GPU_ID="$1"
+    shift
+fi
 EXTRA_ARGS=("$@")
 
 for i in "${!EXTRA_ARGS[@]}"; do
@@ -57,7 +56,7 @@ fi
 # unmasked, then mask only the SmolVLA worker via --smolvla_cuda_visible_devices.
 unset CUDA_VISIBLE_DEVICES
 export MPLCONFIGDIR="${MPLCONFIGDIR:-$REPO_ROOT/.cache/matplotlib}"
-export PYTHONPATH="$REPO_ROOT:$REPO_ROOT/policy:$EMBODICHAIN_ROOT${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH="$REPO_ROOT:$REPO_ROOT/policy${PYTHONPATH:+:$PYTHONPATH}"
 
 echo "========================================="
 echo "  SmolVLA Policy Evaluation"

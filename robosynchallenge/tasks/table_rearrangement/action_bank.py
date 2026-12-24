@@ -14,181 +14,92 @@
 # limitations under the License.
 # ----------------------------------------------------------------------------
 
-import torch
-import numpy as np
-from copy import deepcopy
-from typing import Dict, Tuple, Union, List, Any, Optional, Callable
-from embodichain.lab.sim.planners.motion_generator import MotionGenerator
-from embodichain.lab.gym.envs.action_bank.configurable_action import (
-    ActionBank,
-    tag_node,
-    tag_edge,
+"""Bind cutlery pickup and placement in the table setting."""
+
+
+from embodichain.lab.sim.atomic_skills import GraspGoal, PickUp
+from embodichain.lab.task_program.compiler.lowering import (
+    HeldObjectRelation,
+    RegisteredHeldObjectEffect,
+    RegisteredSemanticEffect,
+    RegisteredSemanticLowerer,
+    SemanticEffectKind,
+    SemanticLowering,
 )
+from embodichain.lab.task_program.language.loader import load_task_program
+from embodichain.lab.task_program.semantics import SceneObjectRef
 
-from embodichain.lab.gym.utils.misc import (
-    resolve_env_params,
-    mul_linear_expand,
-    get_offset_pose_list,
-    get_changed_pose,
-)
+from ..task_program_adapter import compose_task_program
+class CutleryPickup(RegisteredSemanticLowerer):
+    """Ground object-local fork and spoon grasps for the native PickUp skill."""
 
-from embodichain.lab.sim.planners import (
-    MoveType,
-    PlanState,
-    MotionGenerator,
-    MotionGenCfg,
-    MotionGenOptions,
-    ToppraPlanOptions,
-    ToppraPlannerCfg,
-)
-from embodichain.utils import logger
+    call_id = "robosyn.pick_cutlery"
+    target_descriptor = PickUp.descriptor()
+    effect_contract_kind = SemanticEffectKind.ATTACH
+    requires_unoccupied_slots = ("primary",)
+    grasp_frames = {
+        "fork": (
+            (0.98993, -0.00666, 0.14143, 0.0026),
+            (0.00864, -0.99419, -0.10732, -0.0025),
+            (0.14133, 0.10746, -0.98411, -0.0016),
+            (0, 0, 0, 1),
+        ),
+        "spoon": (
+            (0.95458, 0.01288, 0.29769, -0.0109),
+            (0.01664, -0.99981, -0.01010, -0.0018),
+            (0.29751, 0.01459, -0.95461, -0.0018),
+            (0, 0, 0, 1),
+        ),
+    }
 
+    def __init__(self, semantics):
+        self.semantics = semantics
 
-__all__ = ["TableRearrangementActionBank"]
-
-
-class TableRearrangementActionBank(ActionBank):
-    @staticmethod
-    @tag_node
-    @resolve_env_params
-    def compute_unoffset_for_exp(env, pose_input_output_names_changes: Dict = {}):
-        env.affordance_datas["bottle_grasp_unoffset_matrix_object"] = np.eye(
-            4
-        )  # For the overall transform matrix calculation
-        for input_pose_name, change_params in pose_input_output_names_changes.items():
-            output_pose_name = change_params["output_pose_name"]
-            pose_changes = change_params["pose_changes"]
-            env.affordance_datas[output_pose_name] = get_changed_pose(
-                env.affordance_datas[input_pose_name], pose_changes
-            )
-
-        return True
-
-    @staticmethod
-    @tag_edge
-    @tag_node
-    # TODO: Got the dimension from the scope
-    def execute_open(env, return_action: bool = False, limit: float = 1.0, **kwargs):
-        if return_action:
-            duration = kwargs.get("duration", 1)
-            expand = kwargs.get("expand", False)
-            if expand:
-                action = mul_linear_expand(np.array([[0.0], [limit]]), [duration - 1])
-                action = np.concatenate([action, np.array([[limit]])]).transpose()
-            else:
-                action = np.ones((1, duration)) * limit
-            return action
-        else:
-            return True
-
-    @staticmethod
-    @tag_edge
-    @tag_node
-    def execute_close(env, return_action: bool = False, limit: float = 1.0, **kwargs):
-
-        if return_action:
-            duration = kwargs.get("duration", 1)
-            expand = kwargs.get("expand", False)
-            if expand:
-                action = mul_linear_expand(np.array([[limit], [0.0]]), [duration - 1])
-                action = np.concatenate([action, np.array([[0.0]])]).transpose()
-            else:
-                action = np.zeros((1, duration))
-            return action
-        else:
-            return True
-
-    @staticmethod
-    @tag_edge
-    def plan_trajectory(
-        env,
-        agent_uid: str,
-        keypose_names: List[str],
-        duration: int,
-        edge_name: str = "",
-    ):
-        keyposes = [
-            env.affordance_datas[keypose_name] for keypose_name in keypose_names
-        ]
-
-        keyposes = [
-            kp.cpu().numpy() if hasattr(kp, "cpu") and hasattr(kp, "numpy") else kp
-            for kp in keyposes
-        ]
-
-        if all(
-            np.linalg.norm(former - latter).sum() <= 1e-3
-            for former, latter in zip(keyposes, keyposes[1:])
-        ):
-            logger.log_warning(
-                f"Applying plan_trajectory to two very close qpos! Using stand_still."
-            )
-            keyposes = [keyposes[0]] * 2
-            ret_transposed = TableRearrangementActionBank.stand_still(
-                env,
-                agent_uid,
-                keypose_names,
-                duration,
-            )
-
-            return ret_transposed
-
-        else:
-            motion_generator = MotionGenerator(
-                cfg=MotionGenCfg(planner_cfg=ToppraPlannerCfg(robot_uid=env.robot.uid))
-            )
-
-            plan_state = [
-                PlanState.single(
-                    qpos=torch.as_tensor(qpos), move_type=MoveType.JOINT_MOVE
-                )
-                for qpos in keyposes
-            ]
-
-            ret = motion_generator.generate(
-                target_states=plan_state,
-                options=MotionGenOptions(
-                    control_part=agent_uid,
-                    plan_opts=ToppraPlanOptions(
-                        sample_interval=duration,
+    def lower(self, call, *, context, bound, option_template):
+        object_id = call.arguments["object"]
+        pose = context.scene.entities[object_id].pose
+        grasp = pose @ pose.new_tensor(self.grasp_frames[object_id])
+        return SemanticLowering(
+            goal=GraspGoal(semantics=self.semantics[object_id], grasp_xpos=grasp),
+            registered_effect=RegisteredSemanticEffect(
+                effect_kind=SemanticEffectKind.ATTACH,
+                held_objects=(
+                    RegisteredHeldObjectEffect(
+                        expectation_id="primary",
+                        relation=HeldObjectRelation.ATTACHED,
+                        object_id=object_id,
+                        slot_id="primary",
                     ),
                 ),
+            ),
+        )
+
+
+class CutleryPickupFactory:
+    call_id = CutleryPickup.call_id
+    revision = "1"
+    target_descriptor = CutleryPickup.target_descriptor
+
+    def create(self, *, simulation, robot, scene_registry, engine):
+        semantics = {}
+        for object_id in CutleryPickup.grasp_frames:
+            entity = scene_registry.resolve(object_id, expected_type=SceneObjectRef)
+            affordance = scene_registry.resolve_affordance(
+                entity, capability="affordance.grasp", explicit=f"{object_id}_grasp"
             )
-
-            return ret.positions[0].numpy().T
-
-
-    @staticmethod
-    @tag_edge
-    def stand_still(
-        env,
-        agent_uid: str,
-        keypose_names: List[str],
-        duration: int,
-    ):
-        keyposes = [
-            env.affordance_datas[keypose_name] for keypose_name in keypose_names
-        ]
-
-        stand_still_qpos = keyposes[0]
-
-        if (
-            stand_still_qpos.shape
-            != np.asarray(env.get_wrapper_attr("robot").get_joint_ids("left_arm")).shape
-        ):
-            logger.log_error(
-                f"The shape of stand_still qpos is different from {agent_uid}'s setting."
+            semantics[object_id] = scene_registry.object_semantics(
+                entity, affordance=affordance
             )
+        return CutleryPickup(semantics)
 
-        if any(
-            np.linalg.norm(former - latter).sum() > 1e-6
-            for former, latter in zip(keyposes, keyposes[1:])
-        ):
-            logger.log_warning(
-                f"Applying stand still to two different qpos! Using the first qpos {stand_still_qpos}"
-            )
-            keyposes = [stand_still_qpos] * 2
 
-        ret = np.asarray([stand_still_qpos] * duration)
-
-        return ret.T
+_TABLE_DEPLOYMENT, ADAPTER = compose_task_program(
+    "table_rearrangement",
+    (),
+    additional_lowerers=(CutleryPickupFactory(),),
+)
+PROGRAM = load_task_program(
+    _TABLE_DEPLOYMENT.program_path,
+    integration=_TABLE_DEPLOYMENT.selection,
+    validation_context=ADAPTER.registration.catalog,
+)

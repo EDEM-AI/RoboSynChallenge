@@ -14,75 +14,13 @@
 # limitations under the License.
 # ----------------------------------------------------------------------------
 
-# entry-level tasks
-from .click_bell.click_bell import (
-    ClickBellEnv,
-    ClickBellTestEnv,
-    ClickBellAgentEnv,
-)
-from .handle_basket.handle_basket import (
-    HandleBasketEnv,
-    HandleBasketAgentEnv,
-)
-from .water_pouring.water_pouring import (
-    WaterPouringEnv,
-    WaterPouringTestEnv,
-    WaterPouringAgentEnv,
-)
-from .table_rearrangement.table_rearrangement import (
-    TableRearrangementEnv,
-    TableRearrangementTestEnv
-)
-
-
-# mid-level tasks
-from .items_handover.items_handover import (
-    ItemsHandoverEnv,
-    ItemsHandoverTestEnv,
-)
-from .drawer_open_place.drawer_open_place import (
-    DrawerOpenPlaceAgentEnv,
-    DrawerOpenPlaceEnv,
-)
-from .mixer_operating.mixer_operating import (
-    MixerOperatingEnv,
-    MixerOperatingTestEnv,
-    MixerOperatingAgentEnv,
-)
-
-# high-level tasks
-from .item_assembly.item_assembly import (
-    ItemAssemblyEnv,
-    ItemAssemblyAgentEnv,
-)
-from .manipulate_pipette.manipulate_pipette import (
-    ManipulatePipetteEnv,
-    ManipulatePipetteTestEnv,
-    ManipulatePipetteAgentEnv,
-)
-from .sample_loading.sample_loading import (
-    SampleLoadingEnv,
-    SampleLoadingTestEnv,
-    SampleLoadingAgentEnv,
-)
-
-
-# Competition-irrelevant tasks
-# from ._other_tasks.open_pan.open_pan import (
-#     OpenPanPickAndPlaceEnv,
-#     OpenPanPickAndPlaceTestEnv,
-#     OpenPanPickAndPlaceAgentEnv,
-# )
-# from ._other_tasks.sample_loading.sample_loading import (
-#     SampleLoadingEnv,
-#     SampleLoadingAgentEnv,
-# )
-# from ._other_tasks.manipulate_pipette_two_beaker.manipulate_pipette_two_beaker import (
-#     ManipulatePipetteTwoBeakerEnv,
-#     ManipulatePipetteTwoBeakerTestEnv,
-#     ManipulatePipetteTwoBeakerAgentEnv,
-# )
-# from ._other_tasks.pour_water.pour_water import (
-#     PourWaterEnv,
-#     PourWaterAgentEnv,
-# )
+from .click_bell.click_bell import ClickBellEnv as ClickBellEnv
+from .drawer_open_place.drawer_open_place import DrawerOpenPlaceEnv as DrawerOpenPlaceEnv
+from .manipulate_pipette.manipulate_pipette import ManipulatePipetteEnv as ManipulatePipetteEnv
+from .item_assembly.item_assembly import ItemAssemblyEnv as ItemAssemblyEnv
+from .mixer_operating.mixer_operating import MixerOperatingEnv as MixerOperatingEnv
+from .items_handover.items_handover import ItemsHandoverEnv as ItemsHandoverEnv
+from .water_pouring.water_pouring import WaterPouringEnv as WaterPouringEnv
+from .handle_basket.handle_basket import HandleBasketEnv as HandleBasketEnv
+from .table_rearrangement.table_rearrangement import TableRearrangementEnv as TableRearrangementEnv
+from .sample_loading.sample_loading import SampleLoadingEnv as SampleLoadingEnv

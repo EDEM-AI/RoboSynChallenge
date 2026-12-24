@@ -18,6 +18,7 @@ Convert a dataset that already exists locally::
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import math
 import shutil
@@ -27,6 +28,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any, Iterable
 
+import av
 import jsonlines
 import numpy as np
 import pyarrow.parquet as pq
@@ -34,7 +36,8 @@ import tqdm
 from huggingface_hub import snapshot_download
 
 if __package__ is None or __package__ == "":
-    sys.path.append(str(Path(__file__).resolve().parents[3]))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from robosynchallenge.video import ffmpeg_executable
 from lerobot.datasets.utils import (
     DEFAULT_CHUNK_SIZE,
     DEFAULT_DATA_PATH,
@@ -43,11 +46,8 @@ from lerobot.datasets.utils import (
     LEGACY_EPISODES_PATH,
     LEGACY_EPISODES_STATS_PATH,
     LEGACY_TASKS_PATH,
-    load_info,
-    load_tasks,
     serialize_dict,
     unflatten_dict,
-    write_info,
 )
 from lerobot.utils.constants import HF_LEROBOT_HOME
 from lerobot.utils.utils import init_logging
@@ -58,6 +58,26 @@ V30 = "v3.0"
 LEGACY_DATA_PATH_TEMPLATE = "data/chunk-{episode_chunk:03d}/episode_{episode_index:06d}.parquet"
 LEGACY_VIDEO_PATH_TEMPLATE = "videos/chunk-{episode_chunk:03d}/{video_key}/episode_{episode_index:06d}.mp4"
 MIN_VIDEO_DURATION = 1e-6
+
+
+# The policy datasets on main use joint positions and camera names as keys.
+def legacy_key(key: str) -> str:
+    if key == "observation.state":
+        return "observation.qpos"
+    if key.startswith("observation.images.cam_"):
+        return key.removeprefix("observation.images.") + ".color"
+    return key
+
+
+def legacy_features(features: dict) -> dict:
+    renamed = {legacy_key(key): value for key, value in features.items()}
+    if len(renamed) != len(features):
+        raise ValueError("Duplicate feature names after conversion to v2.1.")
+    return renamed
+
+
+def load_info(root: Path) -> dict:
+    return json.loads((root / "meta/info.json").read_text())
 
 
 def _sanitize_table_for_legacy_parquet(table):
@@ -162,7 +182,7 @@ def load_episode_records(root: Path) -> list[dict[str, Any]]:
 
 def convert_tasks(root: Path, new_root: Path) -> None:
     logging.info("Converting tasks parquet to legacy JSONL")
-    tasks = load_tasks(root)
+    tasks = pq.read_table(root / "meta/tasks.parquet").to_pandas()
     tasks = tasks.sort_values("task_index")
 
     out_path = new_root / LEGACY_TASKS_PATH
@@ -205,11 +225,15 @@ def convert_info(
     for key, ft in info["features"].items():
         if ft.get("dtype") != "video":
             ft.pop("fps", None)
+        elif "info" in ft:
+            ft["info"]["video.codec"] = "h264"
 
     info["total_chunks"] = math.ceil(total_episodes / chunks_size) if total_episodes > 0 else 0
     info["total_videos"] = total_episodes * len(video_keys)
 
-    write_info(info, new_root)
+    info["features"] = legacy_features(info["features"])
+    (new_root / "meta").mkdir(parents=True, exist_ok=True)
+    (new_root / "meta/info.json").write_text(json.dumps(info, indent=4))
 
 
 def _group_episodes_by_data_file(
@@ -240,6 +264,7 @@ def convert_data(
             raise FileNotFoundError(f"Expected source parquet file not found: {source_path}")
 
         table = pq.read_table(source_path)
+        table = table.rename_columns([legacy_key(key) for key in table.column_names])
         records = sorted(records, key=lambda rec: int(rec["dataset_from_index"]))
         file_offset = int(records[0]["dataset_from_index"])
 
@@ -349,6 +374,7 @@ def _extract_video_segment(
     dst: Path,
     start: float,
     end: float,
+    expected_frames: int,
 ) -> None:
     # Validate paths to prevent security issues
     _validate_video_paths(src, dst)
@@ -369,9 +395,14 @@ def _extract_video_segment(
 
     dst.parent.mkdir(parents=True, exist_ok=True)
 
-    # Build command with validated parameters
+    if expected_frames <= 0:
+        raise ValueError("Episode must contain at least one frame")
+
+    # Stream copy seeks to the previous keyframe and can include frames from
+    # adjacent episodes. Decode from the requested timestamp and stop at the
+    # exact number of data rows. Lossless encoding preserves the decoded pixels.
     cmd = [
-        "ffmpeg",
+        ffmpeg_executable(),
         "-hide_banner",
         "-loglevel",
         "error",
@@ -381,17 +412,22 @@ def _extract_video_segment(
         str(src),
         "-t",
         f"{duration:.6f}",
-        "-c",
-        "copy",
-        "-avoid_negative_ts",
-        "1",
+        "-frames:v",
+        str(expected_frames),
+        "-an",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "0",
         "-y",
         str(dst),
     ]
 
     try:
         # Use more secure subprocess call with explicit timeout
-        result = subprocess.run(
+        subprocess.run(
             cmd,
             check=True,
             timeout=300,  # 5 minute timeout
@@ -407,6 +443,13 @@ def _extract_video_segment(
         if exc.stderr:
             error_msg += f". Error: {exc.stderr.strip()}"
         raise RuntimeError(error_msg) from exc
+
+    with av.open(str(dst)) as video:
+        actual = video.streams.video[0].frames
+        if not actual:
+            actual = sum(1 for _ in video.decode(video=0))
+    if actual != expected_frames:
+        raise ValueError(f"{dst}: expected {expected_frames} frames, got {actual}")
 
 
 def convert_videos(
@@ -424,9 +467,8 @@ def convert_videos(
 
     for video_key in video_keys:
         grouped = _group_episodes_by_video_file(episode_records, video_key)
-        if len(grouped) == 0:
-            logging.info("No video metadata found for key '%s'; skipping", video_key)
-            continue
+        if sum(map(len, grouped.values())) != len(episode_records):
+            raise ValueError(f"Incomplete episode video metadata for {video_key}")
 
         for (chunk_idx, file_idx), records in tqdm.tqdm(
             grouped.items(), desc=f"convert videos ({video_key})"
@@ -449,11 +491,12 @@ def convert_videos(
                 dest_chunk = episode_index // chunks_size
                 dest_path = new_root / LEGACY_VIDEO_PATH_TEMPLATE.format(
                     episode_chunk=dest_chunk,
-                    video_key=video_key,
+                    video_key=legacy_key(video_key),
                     episode_index=episode_index,
                 )
 
-                _extract_video_segment(src_path, dest_path, start=start, end=end)
+                length = int(record["dataset_to_index"]) - int(record["dataset_from_index"])
+                _extract_video_segment(src_path, dest_path, start, end, length)
 
 
 def convert_episodes_metadata(new_root: Path, episode_records: list[dict[str, Any]]) -> None:
@@ -491,7 +534,7 @@ def convert_episodes_metadata(new_root: Path, episode_records: list[dict[str, An
                     ", ".join(none_paths[:20]),
                 )
                 stats_nested = _drop_none_values(stats_nested)
-            stats_serialized = serialize_dict(stats_nested)
+            stats_serialized = serialize_dict(legacy_features(stats_nested))
             stats_writer.write(
                 {
                     "episode_index": int(record["episode_index"]),
@@ -505,7 +548,7 @@ def copy_global_stats(root: Path, new_root: Path) -> None:
     if source_stats.exists():
         target_stats = new_root / "meta" / "stats.json"
         target_stats.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source_stats, target_stats)
+        target_stats.write_text(json.dumps(legacy_features(json.loads(source_stats.read_text())), indent=4))
 
 
 def copy_ancillary_directories(root: Path, new_root: Path) -> None:
@@ -545,12 +588,9 @@ def convert_dataset(
     backup_root = root.parent / f"{root.name}_{V30}"
     new_root = root.parent / f"{root.name}_{V21}"
 
-    if backup_root.is_dir():
-        shutil.rmtree(backup_root)
-    if new_root.is_dir():
-        shutil.rmtree(new_root)
-
-    new_root.mkdir(parents=True, exist_ok=True)
+    if backup_root.exists():
+        raise FileExistsError(backup_root)
+    new_root.mkdir(parents=True)
 
     convert_info(root, new_root, episode_records, video_keys)
     copy_global_stats(root, new_root)

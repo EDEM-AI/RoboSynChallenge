@@ -14,292 +14,368 @@
 # limitations under the License.
 # ----------------------------------------------------------------------------
 
+"""Ground a physically articulated pipette for native pickup, motion and press."""
+
+import math
+from dataclasses import dataclass
+
 import torch
-import numpy as np
-from copy import deepcopy
-from typing import Dict, List
-from embodichain.lab.gym.envs.action_bank.configurable_action import (
-    ActionBank,
-    tag_node,
-    tag_edge,
+
+from embodichain.lab.sim.atomic_skills import (
+    ContactGraspGoal,
+    EndEffectorPoseGoal,
+    JointPositionGoal,
+    JointPositionTarget,
+    MoveEndEffector,
+    MoveJoints,
+    PickUp,
+    PressAffordance,
 )
-
-from embodichain.lab.gym.utils.misc import (
-    resolve_env_params,
-    mul_linear_expand,
-    get_offset_pose_list,
-    get_changed_pose,
+from embodichain.lab.task_program.compiler.lowering import (
+    RegisteredSemanticLowerer,
+    SemanticLowering,
 )
+from embodichain.lab.task_program.language.loader import load_task_program
+from embodichain.utils.math import axis_angle_to_rotation_matrix
 
-from embodichain.lab.sim.planners import (
-    MoveType,
-    PlanState,
-    MotionGenerator,
-    MotionGenCfg,
-    MotionGenOptions,
-    ToppraPlanOptions,
-    ToppraPlannerCfg,
-)
-from embodichain.utils import logger
+from ..task_program_adapter import compose_task_program
 
-
-__all__ = ["ManipulatePipetteActionBank"]
+def _body_to_grasp(pose):
+    # Pinch the straight barrel below the plunger, leaving room for the press.
+    return pose.new_tensor(
+        ((1, 0, 0, -0.025), (0, -1, 0, 0), (0, 0, -1, -0.020), (0, 0, 0, 1))
+    )
 
 
-class ManipulatePipetteActionBank(ActionBank):
+def _reachable_pipette_grasp(robot, context, bound):
+    body = context.scene.entities["pipette_body"].pose
+    grasp = body @ _body_to_grasp(body)
+    # Keep the grasp point and approach axis. Wrist yaw alternatives
+    # avoid a joint limit near the far end of the table.
+    angles = body.new_tensor((0.0, math.pi, -0.20, 0.20, math.pi - 0.20, math.pi + 0.20))
+    rotations = axis_angle_to_rotation_matrix(angles[:, None] * body.new_tensor((0, 0, 1)))
+    wrist = grasp[:, None].expand(-1, 2 * len(angles), -1, -1).clone()
+    wrist[..., :3, :3] = grasp[:, None, :3, :3] @ rotations.repeat(2, 1, 1)
+    high = wrist.clone()
+    high[..., 2, 3] += body.new_tensor((0.09, 0.055)).repeat_interleave(len(angles))
+    pre_grasp = wrist.clone()
+    pre_grasp[..., 2, 3] += 0.035
+    lift = wrist.clone()
+    lift[..., 2, 3] += 0.10
+    poses = torch.stack((high, pre_grasp, wrist, lift), dim=2).flatten(1, 2)
+    arm = bound.binding.resources["primary"].endpoints["motion"].runtime_target
+    joints = context.robot.qpos[:, list(arm.joint_ids)]
+    valid, _ = robot.compute_batch_ik(
+        pose=poses,
+        joint_seed=joints[:, None].expand(-1, poses.shape[1], -1),
+        name=arm.control_part,
+        env_ids=context.env_ids,
+    )
+    valid = valid.reshape(context.batch_size, wrist.shape[1], -1).all(dim=-1)
+    rows = torch.arange(context.batch_size, device=body.device)
+    selected = valid.long().argmax(dim=1)
+    failures = {
+        int(context.env_ids[row]): "No reachable approach and lift for the pipette barrel."
+        for row in (~valid.any(dim=1)).nonzero().flatten().tolist()
+    }
+    return high[rows, selected], wrist[rows, selected], failures
 
-    @staticmethod
-    @tag_node
-    @resolve_env_params
-    # DONE: valid & process qpos & fk
-    def generate_right_arm_aim_qpos(
-        env,
-        valid_funcs_name_kwargs_proc: list | None = None,
-    ):
-        # FIXME FIXME FIXME FIXME
-        right_aim_horizontal_angle = np.arctan2(
-            *(
-                (
-                    env.affordance_datas["pipette_base_pose"][:2, 3]
-                    - env.affordance_datas["right_arm_base_pose"][:2, 3]
-                )[1::-1]
-            )
+
+_PRESS_INCLINATIONS = (55, 65, 70, 75)
+_CAP_FACE = 0.00354
+_PRESS_OFFSETS = (0.038, 0.010, 0.0, -0.010, -0.025, 0.010, 0.038)
+_PRESS_BOTTOM = _PRESS_OFFSETS.index(min(_PRESS_OFFSETS))
+
+
+def _press_targets(button, left_base, affordance):
+    """Generate contact poses with inclined approaches toward the plunger."""
+    up = button[..., :3, 0]
+    contact = button[..., :3, 3] + _CAP_FACE * up
+    radial = contact - left_base[:, None].to(contact)
+    tangent = torch.nn.functional.normalize(
+        radial - (radial * up).sum(dim=-1, keepdim=True) * up, dim=-1
+    )
+    tilt = torch.deg2rad(button.new_tensor(_PRESS_INCLINATIONS))
+    axes = (
+        -up[..., None, :] * tilt.cos()[:, None]
+        + tangent[..., None, :] * tilt.sin()[:, None]
+    )
+    frames = button[..., None, :, :].expand(*axes.shape[:-1], 4, 4).clone()
+    frames[..., :3, 2] = axes
+    frames[..., :3, 3] = contact[..., None, :]
+    poses = affordance.get_press_pose(frames.flatten(0, -3)).reshape_as(frames)
+    return poses
+
+
+def _press_joint_path(robot, context, poses, plunger_axis):
+    """Keep the wrist inclined while advancing along the actual joint axis."""
+    start = context.robot.qpos[:, robot.get_joint_ids("left_arm")]
+    offsets = poses.new_tensor(_PRESS_OFFSETS)
+    targets = (
+        poses[..., None, :, :].expand(*poses.shape[:-2], len(offsets), 4, 4).clone()
+    )
+    targets[..., :3, 3] += plunger_axis[..., None, None, :] * offsets[:, None]
+    flat = targets.flatten(1, -3)
+    success, solution = robot.compute_batch_ik(
+        pose=flat,
+        joint_seed=start[:, None].expand(-1, flat.shape[1], -1),
+        name="left_arm",
+        env_ids=context.env_ids,
+    )
+    success = success.to(torch.bool).reshape(*poses.shape[:-2], len(offsets))
+    solution = solution.reshape(*success.shape, start.shape[-1])
+    return success.all(dim=-1), solution
+
+
+class PipetteGrasp(RegisteredSemanticLowerer):
+    call_id = "robosyn.grasp_pipette"
+    revision = "1"
+    target_descriptor = PickUp.descriptor()
+    requires_unoccupied_slots = ("primary",)
+    preserves_symbolic_state = True
+
+    def __init__(self, robot):
+        self.robot = robot
+
+    def lower(self, call, *, context, bound, option_template):
+        _, grasp, failures = _reachable_pipette_grasp(self.robot, context, bound)
+        return SemanticLowering(
+            goal=ContactGraspGoal(grasp), failed_preconditions=failures
         )
-        right_arm_aim_qpos = deepcopy(env.affordance_datas["right_arm_init_qpos"])
-        right_arm_aim_qpos[0] = right_aim_horizontal_angle
-        env.affordance_datas["right_arm_aim_qpos"] = right_arm_aim_qpos
-        return True
 
-    @staticmethod
-    @tag_node
-    @resolve_env_params
-    # DONE: valid & process qpos & fk
-    def generate_right_arm_aim_beaker1_qpos(
-        env,
-        valid_funcs_name_kwargs_proc: list | None = None,
-    ):
-        # FIXME FIXME FIXME FIXME
-        right_aim_horizontal_angle = np.arctan2(
-            *(
-                (
-                    env.affordance_datas["beaker1_pose"][:2, 3]
-                    - env.affordance_datas["right_arm_base_pose"][:2, 3]
-                )[1::-1]
-            )
+
+class PipetteGraspFactory:
+    call_id = PipetteGrasp.call_id
+    revision = PipetteGrasp.revision
+    target_descriptor = PipetteGrasp.target_descriptor
+
+    def create(self, *, simulation, robot, scene_registry, engine):
+        return PipetteGrasp(robot)
+
+
+class ApproachPipette(RegisteredSemanticLowerer):
+    call_id = "robosyn.approach_pipette"
+    revision = "1"
+    target_descriptor = MoveEndEffector.descriptor()
+    preserves_symbolic_state = True
+
+    def __init__(self, robot):
+        self.robot = robot
+
+    def lower(self, call, *, context, bound, option_template):
+        target, _, failures = _reachable_pipette_grasp(self.robot, context, bound)
+        return SemanticLowering(
+            goal=EndEffectorPoseGoal(target), failed_preconditions=failures
         )
-        right_arm_aim_qpos = deepcopy(env.affordance_datas["right_arm_init_qpos"])
-        right_arm_aim_qpos[0] = right_aim_horizontal_angle
-        env.affordance_datas["right_arm_aim_beaker1_qpos"] = right_arm_aim_qpos
-        return True
 
-    @staticmethod
-    @tag_node
-    @resolve_env_params
-    # DONE: valid & process qpos & fk
-    def generate_left_arm_aim_beaker1_qpos(
-        env,
-        valid_funcs_name_kwargs_proc: list | None = None,
-    ):
-        # FIXME FIXME FIXME FIXME
-        left_aim_horizontal_angle = np.arctan2(
-            *(
-                (
-                    env.affordance_datas["beaker1_pose"][:2, 3]
-                    - env.affordance_datas["left_arm_base_pose"][:2, 3]
-                )[1::-1]
-            )
+
+class ApproachPipetteFactory:
+    call_id = ApproachPipette.call_id
+    revision = ApproachPipette.revision
+    target_descriptor = ApproachPipette.target_descriptor
+
+    def create(self, *, simulation, robot, scene_registry, engine):
+        return ApproachPipette(robot)
+
+
+class PositionPipette(RegisteredSemanticLowerer):
+    call_id = "robosyn.position_pipette"
+    target_descriptor = MoveJoints.descriptor()
+    preserves_symbolic_state = True
+
+    def __init__(self, robot):
+        self.robot = robot
+        self.left_base = robot.get_link_pose("left_arm_base")[:, :3].clone()
+        self.press_affordance = PressAffordance(press_position=(0.0, 0.0, 0.0))
+
+    def lower(self, call, *, context, bound, option_template):
+        body = context.scene.entities["pipette_body"].pose
+        beaker = context.scene.entities["beaker1"].pose
+        motion = bound.binding.resources["primary"].endpoints["motion"]
+        arm = motion.runtime_target
+        if not isinstance(arm, JointPositionTarget):
+            raise TypeError("Pipette transport requires a joint-position arm.")
+        arm_ids = self.robot.get_joint_ids("right_arm")
+        arm_qpos = context.robot.qpos[:, arm_ids]
+        wrist = self.robot.compute_fk(
+            qpos=arm_qpos,
+            name="right_arm",
+            to_matrix=True,
+            env_ids=context.env_ids,
         )
-        left_arm_aim_qpos = deepcopy(env.affordance_datas["left_arm_init_qpos"])
-        left_arm_aim_qpos[0] = left_aim_horizontal_angle
-        env.affordance_datas["left_arm_aim_beaker1_qpos"] = left_arm_aim_qpos
-        return True
-
-
-    @staticmethod
-    @tag_node
-    @resolve_env_params
-    def compute_unoffset_for_exp(env, pose_input_output_names_changes: Dict = {}):
-        env.affordance_datas["cube_grasp_unoffset_matrix_object"] = np.eye(
-            4
-        )  # For the overall transform matrix calculation
-
-        for input_pose_name, change_params in pose_input_output_names_changes.items():
-            output_pose_name = change_params["output_pose_name"]
-            pose_changes = change_params["pose_changes"]
-            env.affordance_datas[output_pose_name] = get_changed_pose(
-                env.affordance_datas[input_pose_name], pose_changes
-            )
-
-        return True
-
-    @staticmethod
-    @tag_edge
-    @tag_node
-    # TODO: Got the dimension from the scope
-    def execute_open(env, return_action: bool = False, **kwargs):
-        if return_action:
-            duration = kwargs.get("duration", 1)
-            expand = kwargs.get("expand", False)
-            if expand:
-                # 设置保持开启的步数，例如提前 5 步完成
-                hold_steps = 2
-
-                if duration > hold_steps:
-                    # 前 duration - hold_steps 步进行平滑插值（从 0.0 变到 1.0）
-                    interp_steps = (duration - hold_steps) - 1
-                    if interp_steps > 0:
-                        interp_action = mul_linear_expand(np.array([[0.0], [1.0]]), [interp_steps]) # 形状 (interp_steps, 1)
-                    else:
-                        interp_action = np.array([[1.0]]) # 形状 (1, 1)
-
-                    # 最后 hold_steps + 1 步保持值为 1.0
-                    hold_action = np.ones((hold_steps + 1, 1)) # 形状 (hold_steps + 1, 1)
-
-                    if interp_steps > 0:
-                        # 沿着 axis=0 拼接列向量，然后再转置
-                        action = np.concatenate([interp_action, hold_action], axis=0).transpose()
-                    else:
-                        # 极端边界处理
-                        action = np.concatenate([np.array([[0.0]]), np.ones((duration - 1, 1))], axis=0).transpose()
-                else:
-                    # 如果 duration 不足 5 步，退回普通插值模式
-                    action = mul_linear_expand(np.array([[0.0], [1.0]]), [duration - 1])
-                    action = np.concatenate([action, np.array([[1.0]])], axis=0).transpose()
-            else:
-                action = np.ones((1, duration))
-            return action
-        else:
-            return True
-
-    @staticmethod
-    @tag_edge
-    @tag_node
-    def execute_close(env, return_action: bool = False, **kwargs):
-
-        if return_action:
-            duration = kwargs.get("duration", 1)
-            expand = kwargs.get("expand", False)
-            if expand:
-                # 设置保持闭合的步数，例如提前 5 步完成
-                hold_steps = 10
-
-                if duration > hold_steps:
-                    # 前 duration - hold_steps 步进行平滑插值（从 1.0 变到 0.0）
-                    interp_steps = (duration - hold_steps) - 1
-                    if interp_steps > 0:
-                        interp_action = mul_linear_expand(np.array([[1.0], [0.0]]), [interp_steps]) # 形状 (interp_steps, 1)
-                    else:
-                        interp_action = np.array([[0.0]]) # 形状 (1, 1)
-
-                    # 最后 hold_steps + 1 步保持值为 0.0
-                    hold_action = np.zeros((hold_steps + 1, 1)) # 形状 (hold_steps + 1, 1)
-
-                    if interp_steps > 0:
-                        # 沿着 axis=0 拼接列向量，然后再转置
-                        action = np.concatenate([interp_action, hold_action], axis=0).transpose()
-                    else:
-                        # 极端边界处理
-                        action = np.concatenate([np.array([[1.0]]), np.zeros((duration - 1, 1))], axis=0).transpose()
-                else:
-                    # 如果 duration 不足 5 步，退回普通插值模式
-                    action = mul_linear_expand(np.array([[1.0], [0.0]]), [duration - 1])
-                    action = np.concatenate([action, np.array([[0.0]])], axis=0).transpose()
-            else:
-                action = np.zeros((1, duration))
-            return action
-        else:
-            return True
-
-    @staticmethod
-    @tag_edge
-    def plan_trajectory(
-        env,
-        agent_uid: str,
-        keypose_names: List[str],
-        duration: int,
-        edge_name: str = "",
-    ):
-        keyposes = [
-            env.affordance_datas[keypose_name] for keypose_name in keypose_names
-        ]
-
-        keyposes = [
-            kp.cpu().numpy() if hasattr(kp, "cpu") and hasattr(kp, "numpy") else kp
-            for kp in keyposes
-        ]
-
-        if all(
-            np.linalg.norm(former - latter).sum() <= 1e-3
-            for former, latter in zip(keyposes, keyposes[1:])
-        ):
-            logger.log_warning(
-                f"Applying plan_trajectory to two very close qpos! Using stand_still."
-            )
-            keyposes = [keyposes[0]] * 2
-            ret_transposed = ManipulatePipetteActionBank.stand_still(
-                env,
-                agent_uid,
-                keypose_names,
-                duration,
-            )
-
-            return ret_transposed
-
-        else:
-            motion_generator = MotionGenerator(
-                cfg=MotionGenCfg(planner_cfg=ToppraPlannerCfg(robot_uid=env.robot.uid))
-            )
-
-            plan_state = [
-                PlanState.single(
-                    qpos=torch.as_tensor(qpos), move_type=MoveType.JOINT_MOVE
-                )
-                for qpos in keyposes
+        body_to_wrist = torch.linalg.solve(body, wrist)
+        upright = body.new_tensor(((0, 0, -1), (0, 1, 0), (1, 0, 0)))
+        # The beaker opening admits several upright positions and any yaw.
+        yaw = torch.arange(16, device=body.device, dtype=body.dtype) * (math.pi / 8)
+        yaw_rotations = axis_angle_to_rotation_matrix(
+            yaw[:, None] * body.new_tensor((0.0, 0.0, 1.0))
+        )
+        axes = body.new_tensor(
+            [(0, 0, 0), (1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0)]
+        )
+        tilt_rotations = axis_angle_to_rotation_matrix(
+            axes * math.radians(8)
+        )
+        rotations = (yaw_rotations[:, None] @ tilt_rotations @ upright).flatten(0, 1)
+        heights = (0.198, 0.216, 0.234)
+        lateral = 0.016
+        offsets = body.new_tensor(
+            [
+                (x, y, height)
+                for height in heights
+                for x, y in ((0, 0), (lateral, 0), (-lateral, 0), (0, lateral), (0, -lateral))
             ]
+        )
+        count = len(rotations) * len(offsets)
+        targets = body[:, None].expand(-1, count, -1, -1).clone()
+        targets[:, :, :3, :3] = rotations.repeat(len(offsets), 1, 1)
+        targets[:, :, :3, 3] = beaker[:, None, :3, 3] + offsets.repeat_interleave(
+            len(rotations), dim=0
+        )
+        # The rim is 108 mm above the base and the shaft extends 184 mm
+        # below the body frame. Cross the rim with the full tip above it.
+        axis = targets[..., :3, 0]
+        height = targets[..., 2, 3] - beaker[:, None, 2, 3] - 0.108
+        targets[..., :2, 3] += axis[..., :2] * (height / axis[..., 2])[..., None]
+        above = targets.clone()
+        above[..., 2, 3] = beaker[:, None, 2, 3] + 0.307
+        via = above.clone()
+        via[..., 0, 3] = torch.minimum(body[:, None, 0, 3], above[..., 0, 3])
+        via[..., 1, 3] = body[:, None, 1, 3].clamp_max(-0.13)
+        paths = torch.stack((via, above, targets), dim=2)
+        wrist_targets = (paths @ body_to_wrist[:, None, None]).flatten(1, 2)
+        seeds = arm_qpos[:, None].expand(-1, wrist_targets.shape[1], -1)
+        valid, solutions = self.robot.compute_batch_ik(
+            pose=wrist_targets,
+            joint_seed=seeds,
+            name="right_arm",
+            env_ids=context.env_ids,
+        )
+        button = context.scene.entities["pipette_button"].pose
+        body_to_button = torch.linalg.solve(body, button)
+        button_targets = targets @ body_to_button[:, None]
+        press_poses = _press_targets(
+            button_targets, self.left_base[context.env_ids], self.press_affordance
+        )
+        reachable, _ = _press_joint_path(
+            self.robot, context, press_poses, button_targets[..., :3, 0]
+        )
+        receiving_arm_reachable = reachable.any(dim=-1)
+        waypoint_count = paths.shape[2]
+        valid = valid.reshape(context.batch_size, count, waypoint_count).all(dim=-1)
+        valid = valid & receiving_arm_reachable
+        solutions = solutions.reshape(context.batch_size, count, waypoint_count, -1)
+        costs = (solutions[:, :, 0] - arm_qpos[:, None]).square().sum(dim=-1)
+        costs += solutions.diff(dim=2).square().sum(dim=(-1, -2))
+        costs += 35 * (1 - targets[..., 2, 0])
+        costs += 200 * (
+            targets[..., :2, 3] - beaker[:, None, :2, 3]
+        ).square().sum(dim=-1)
+        costs = costs.masked_fill(~valid, torch.inf)
+        rows = torch.arange(context.batch_size, device=body.device)
+        chosen = solutions[rows, costs.argmin(dim=1)]
+        chosen = torch.where(valid.any(dim=1)[:, None, None], chosen, arm_qpos[:, None])
+        failed = {
+            int(
+                context.env_ids[row]
+            ): "No upright pipette pose over the beaker is reachable by both arms."
+            for row in (~valid.any(dim=1)).nonzero().flatten().tolist()
+        }
+        closed = chosen.new_zeros(
+            (*chosen.shape[:-1], len(arm.joint_ids) - len(arm_ids))
+        )
+        target = torch.cat((chosen, closed), dim=-1)
+        return SemanticLowering(
+            goal=JointPositionGoal(target), failed_preconditions=failed
+        )
 
-            ret = motion_generator.generate(
-                target_states=plan_state,
-                options=MotionGenOptions(
-                    control_part=agent_uid,
-                    plan_opts=ToppraPlanOptions(
-                        sample_interval=duration,
-                    ),
-                ),
-            )
 
-            return ret.positions[0].numpy().T
+class PositionPipetteFactory:
+    call_id = PositionPipette.call_id
+    revision = "1"
+    target_descriptor = PositionPipette.target_descriptor
 
-    @staticmethod
-    @tag_edge
-    def stand_still(
-        env,
-        agent_uid: str,
-        keypose_names: List[str],
-        duration: int,
-    ):
-        keyposes = [
-            env.affordance_datas[keypose_name] for keypose_name in keypose_names
+    def create(self, *, simulation, robot, scene_registry, engine):
+        return PositionPipette(robot)
+
+
+class PipettePress(RegisteredSemanticLowerer):
+    """Lower a vertical plunger stroke to native synchronized joint waypoints."""
+
+    call_id = "robosyn.depress_plunger"
+    target_descriptor = MoveJoints.descriptor()
+    preserves_symbolic_state = True
+
+    def __init__(self, robot, *, press_hold_steps: int):
+        self.robot = robot
+        self.press_hold_steps = press_hold_steps
+        self.left_base = robot.get_link_pose("left_arm_base")[:, :3].clone()
+        self.affordance = PressAffordance(press_position=(0.0, 0.0, 0.0))
+
+    def lower(self, call, *, context, bound, option_template):
+        button = context.scene.entities["pipette_button"].pose
+        poses = _press_targets(
+            button[:, None], self.left_base[context.env_ids], self.affordance
+        )[:, 0]
+        valid, solutions = _press_joint_path(
+            self.robot, context, poses, button[:, :3, 0]
+        )
+        rows = torch.arange(context.batch_size, device=button.device)
+        stroke = solutions[rows, valid.long().argmax(dim=1)]
+        if self.press_hold_steps:
+            end = _PRESS_BOTTOM + 1
+            hold = stroke[:, _PRESS_BOTTOM:end].expand(-1, self.press_hold_steps, -1)
+            stroke = torch.cat((stroke[:, :end], hold, stroke[:, end:]), dim=1)
+        endpoint = bound.binding.resources["primary"].endpoints["motion"]
+        joint_ids = list(endpoint.runtime_target.joint_ids)
+        paths = (
+            context.robot.qpos[:, None, joint_ids]
+            .expand(-1, stroke.shape[1], -1)
+            .clone()
+        )
+        left = [
+            joint_ids.index(index) for index in self.robot.get_joint_ids("left_arm")
         ]
+        jaws = [
+            joint_ids.index(index)
+            for part in ("left_eef", "right_eef")
+            for index in self.robot.get_joint_ids(part)
+        ]
+        paths[..., left] = stroke
+        paths[..., jaws] = 0.0
+        failures = {
+            int(context.env_ids[row]): "The left arm cannot reach the observed plunger."
+            for row in (~valid.any(dim=1)).nonzero().flatten().tolist()
+        }
+        return SemanticLowering(
+            goal=JointPositionGoal(paths), failed_preconditions=failures
+        )
 
-        stand_still_qpos = keyposes[0]
 
-        if (
-            stand_still_qpos.shape
-            != np.asarray(env.robot.get_joint_ids("left_arm")).shape
-        ):
-            logger.log_error(
-                f"The shape of stand_still qpos is different from {agent_uid}'s setting."
-            )
+@dataclass(frozen=True)
+class PipettePressFactory:
+    press_hold_steps: int = 0
 
-        if any(
-            np.linalg.norm(former - latter).sum() > 1e-6
-            for former, latter in zip(keyposes, keyposes[1:])
-        ):
-            logger.log_warning(
-                f"Applying stand still to two different qpos! Using the first qpos {stand_still_qpos}"
-            )
-            keyposes = [stand_still_qpos] * 2
+    call_id = PipettePress.call_id
+    revision = "1"
+    target_descriptor = PipettePress.target_descriptor
 
-        ret = np.asarray([stand_still_qpos] * duration)
+    def create(self, *, simulation, robot, scene_registry, engine):
+        return PipettePress(robot, press_hold_steps=self.press_hold_steps)
 
-        return ret.T
+
+_DEPLOYMENT, ADAPTER = compose_task_program(
+    "manipulate_pipette",
+    (),
+    additional_lowerers=(
+        ApproachPipetteFactory(),
+        PipetteGraspFactory(),
+        PositionPipetteFactory(),
+        PipettePressFactory(press_hold_steps=3),
+    ),
+)
+PROGRAM = load_task_program(
+    _DEPLOYMENT.program_path,
+    integration=_DEPLOYMENT.selection,
+    validation_context=ADAPTER.registration.catalog,
+)
