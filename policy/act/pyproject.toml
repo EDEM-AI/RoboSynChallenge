@@ -23,12 +23,20 @@ override-dependencies = [
 ]
 
 [tool.uv.sources]
+# Use a PyTorch build with Blackwell support on Linux x86-64.
+torch = { index = "pytorch-cu128", marker = "sys_platform == 'linux' and platform_machine == 'x86_64'" }
+torchvision = { index = "pytorch-cu128", marker = "sys_platform == 'linux' and platform_machine == 'x86_64'" }
 lerobot = { git = "https://github.com/huggingface/lerobot", rev = "b883328e6c95681ca90a18b102e4ae5e1f91e2bf" }
 robosynchallenge = { path = "../..", editable = true }
 
 [[tool.uv.index]]
 name = "open3dv"
 url = "http://pyp.open3dv.site:2345/simple/"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
 explicit = true
 
 [build-system]

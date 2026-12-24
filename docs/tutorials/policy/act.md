@@ -16,6 +16,8 @@ source .venv/bin/activate
 
 The ACT environment is defined by `policy/act/pyproject.toml` and `policy/act/uv.lock`. If you are running on a machine without network access during training or evaluation, activate the environment first and use `uv run --locked --no-sync --python .venv/bin/python ...`.
 
+On Linux x86-64, the lock file selects the CUDA 12.8 builds of PyTorch and torchvision for Blackwell support. Use a compatible NVIDIA driver.
+
 ## Generate RoboSynChallenge Data
 See <a href="../collect_data.html">Collect Data Section</a> for more details.
 
