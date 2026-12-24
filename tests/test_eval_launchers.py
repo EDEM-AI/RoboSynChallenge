@@ -31,3 +31,12 @@ def test_optional_gpu_and_overrides(tmp_path, policy, gpu, extra):
     assert args.count("--max_episodes") == bool(extra)
     if extra:
         assert args[-2:] == extra
+
+
+def test_policies_inherit_task_renderer():
+    import yaml
+
+    # Glass tasks require the RT renderer configured in gym_config.json.
+    for policy in ("act", "dp", "smolvla"):
+        config = yaml.safe_load((ROOT / "policy" / policy / "deploy_policy.yml").read_text())
+        assert config.get("renderer") is None, policy
